@@ -1308,6 +1308,7 @@ export function useFinanceDataState() {
       posted_at: tx.posted_at,
       currency: tx.currency || settings?.base_currency || 'GBP',
       trip_id: tx.trip_id || null,
+      is_travel_spend: Boolean((tx as any).is_travel_spend || tx.trip_id),
       category_id: tx.category_id || null,
       goal_id: (tx as any).goal_id || null,
       is_fixed: isFixed,

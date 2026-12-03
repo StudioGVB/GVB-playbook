@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { format, startOfMonth, endOfMonth } from 'date-fns';
 import { formatCurrency, baseAmt, parseUkDate } from '@/lib/financeUtils';
+import { resolveTripForTransaction } from '@/lib/tripEngine';
 import type { FinanceGoal, FinanceTransaction, FinanceCategory, FinanceAccount } from '@/hooks/useFinanceData';
 import type { FinanceTrip } from '@/hooks/useFinanceTrips';
 import type { WeeklyBoost } from '@/hooks/useWeeklyBoosts';
@@ -74,8 +75,8 @@ export function getTransactionsForGoal(
       return true;
     }
 
-    // 2. Linked Trip transactions
-    if (linkedTrip && ((t as any).trip_id === linkedTrip.id)) {
+    // 2. Linked Trip transactions (explicit trip_id OR auto-matched by trip date window)
+    if (linkedTrip && resolveTripForTransaction(t, trips)?.id === linkedTrip.id) {
       seenIds.add(t.id);
       return true;
     }

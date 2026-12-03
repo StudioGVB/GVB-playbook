@@ -10,6 +10,7 @@ import { useWeeklyBoosts } from '@/hooks/useWeeklyBoosts';
 import { useWeekTypes } from '@/hooks/useWeekTypes';
 import { useFinanceTrips } from '@/hooks/useFinanceTrips';
 import { computePolicySnapshot, computeActualSpendingIncome, computeWeekVariableSpend, computeTypicalWeeklyVariableSpend, evaluateMidMonthPotFeasibility, isInternalTransferTx, getTripInWeek } from '@/lib/policyEngine';
+import { isTxInAnyTripSpend } from '@/lib/tripEngine';
 import { deduplicateTransactions } from '@/lib/deduplication';
 import { parseCoverMeta, planOverspendCover, planUnderspendRepay, type CoverMeta, type CoverStep } from '@/lib/overspendCover';
 import { formatCurrency, baseAmt, parseUkDate } from '@/lib/financeUtils';
@@ -389,8 +390,9 @@ export default function FinanceBudget() {
     // On travel weeks, your living allowance was budgeted from income but not spent on normal day-to-day living.
     // It automatically sweeps straight into Savings Stash as an extra holiday buffer / shock absorber!
     const isPrevTravelWeek = Boolean(getTripInWeek(prevWeekStart, trips));
+    const prevPlan = prevWeekSnapshot.weekAllowancePlan;
     const travelWeekAllowance = isPrevTravelWeek
-      ? (prevWeekSnapshot.split?.weeklyFunAmount ?? prevWeekSnapshot.weeklyFunBudget ?? 0)
+      ? ((prevPlan?.weeklyTotalSpendCap ?? 0) + (prevPlan?.holidaySavedLivingAllowance ?? 0))
       : 0;
     const meta: CoverMeta = parseCoverMeta(stashGoal?.description);
     const closedPrev = meta.closed_weeks?.[prevWeekKey];
@@ -671,6 +673,7 @@ export default function FinanceBudget() {
       if (tx.transfer_status === 'confirmed' || tx.transfer_status === 'auto_confirmed') return false;
       if (isInternalTransferTx(tx)) return false;
       if ((tx as any).goal_id || (tx as any).is_travel_spend || (tx as any).trip_id) return false;
+      if (isTxInAnyTripSpend(tx, trips)) return false;
       const d = parseUkDate(tx.posted_at);
       if (d < cutoff || d > weekEnd) return false;
       const cat = catMap.get(tx.category_id || '');
@@ -1006,92 +1009,130 @@ export default function FinanceBudget() {
         </div>
       </div>
 
-      {/* Travel Mode Banner (context slot) */}
-      {snapshot.isTravelWeek && (
-        <Card className="border border-sky-500/25 bg-sky-500/[0.04] shadow-none">
-          <CardContent className="p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-full bg-sky-500/15 flex items-center justify-center flex-shrink-0">
-                <Plane className="w-4 h-4 text-sky-500" />
+      {/* Travel Mode Banner (active trip or partial holiday week) */}
+      {(snapshot.isTravelWeek || (snapshot.weekAllowancePlan?.tripDaysCount ?? 0) > 0) && (() => {
+        const tripDaysInWeek = snapshot.weekAllowancePlan?.tripDaysCount ?? 0;
+        const homeDaysInWeek = snapshot.weekAllowancePlan?.homeDaysCount ?? 7;
+        const holidaySaved = snapshot.weekAllowancePlan?.holidaySavedLivingAllowance ?? 0;
+        const weekTrip = snapshot.activeTrip || getTripInWeek(weekStart, trips);
+        return (
+          <Card className="border-2 border-sky-300/70 bg-sky-50/70 dark:bg-sky-950/30 shadow-none">
+            <CardContent className="p-3.5 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-sky-500/15 flex items-center justify-center flex-shrink-0">
+                  <Plane className="w-4 h-4 text-sky-600" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-foreground">
+                    {weekTrip?.name || 'Holiday'} · {homeDaysInWeek === 0 ? 'Full Holiday Week' : `Partial Holiday Week (${homeDaysInWeek}d home · ${tripDaysInWeek}d away)`}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {homeDaysInWeek === 0
+                      ? `Normal living paused. Travel Pool: ${fmt(snapshot.travelPoolRemaining)} of ${fmt(snapshot.travelPoolAmount)} left (${fmt(snapshot.travelPoolSpent)} spent).`
+                      : `Home budget pro-rated for ${homeDaysInWeek} home days · ${tripDaysInWeek} away days funded by Travel Pool (+${fmt(holidaySaved)} saved → Stash).`}
+                  </p>
+                </div>
               </div>
-              <div>
-                <p className="text-sm font-semibold text-foreground">
-                  {snapshot.activeTrip?.name || 'Travel'} · Travel Mode
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  Essentials & Fun paused. Travel Pool: {fmt(snapshot.travelPoolRemaining)} of {fmt(snapshot.travelPoolAmount)} left.
-                </p>
+              <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+                {snapshot.isTravelWeek && (
+                  <Button size="sm" className="flex-1 sm:flex-initial gap-1.5 bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold" onClick={() => navigate('/')}>
+                    <Plane className="w-3.5 h-3.5" /> Holiday Hub
+                  </Button>
+                )}
+                <Button variant="outline" size="sm" className="flex-1 sm:flex-initial gap-1.5 text-xs" onClick={() => navigate('/travel/trips')}>
+                  Manage Trip
+                </Button>
               </div>
-            </div>
-            <Button variant="outline" size="sm" className="gap-1.5" onClick={() => navigate('/finance/travel')}>
-              <Plane className="w-3.5 h-3.5" /> Travel page
-            </Button>
-          </CardContent>
-        </Card>
-      )}
+            </CardContent>
+          </Card>
+        );
+      })()}
 
       {/* === EDITORIAL HERO === */}
-      <div className="text-center pt-3 sm:pt-6 pb-2">
-        <span className={cn(
-          "text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.2em]",
-          !isCurrentWeek
-            ? (weekNetDifference >= 0 ? "text-emerald-600" : "text-amber-700")
-            : (isOverBudget ? "text-amber-700" : "text-muted-foreground/70")
-        )}>
-          {!isCurrentWeek
-            ? (weekNetDifference > 0 ? 'Week Closed · Underspent' : weekNetDifference < 0 ? 'Week Closed · Overspent' : 'Week Closed · On Target')
-            : (isOverBudget ? 'Slightly Over Budget This Week' : 'Safe to Spend This Week')}
-        </span>
-        <h1 className={cn(
-          "text-4xl xs:text-5xl sm:text-6xl md:text-7xl font-display font-black mt-2.5 sm:mt-4 mb-2 sm:mb-3 tracking-tight tabular-nums break-words",
-          !isCurrentWeek
-            ? (weekNetDifference >= 0 ? "text-emerald-600" : "text-amber-700")
-            : (isOverBudget ? "text-amber-700" : "text-[#FF2EB8]")
-        )}>
-          {!isCurrentWeek
-            ? (weekNetDifference >= 0 ? `+${fmt(weekNetDifference)}` : `−${fmt(Math.abs(weekNetDifference))}`)
-            : (isOverBudget ? `−${fmt(overAmount)}` : fmt(combinedSafeToSpend))}
-        </h1>
-        <p className="text-xs sm:text-base text-muted-foreground max-w-md mx-auto px-2">
-          {!isCurrentWeek ? (
-            weekNetDifference > 0 ? (
-              <>Auto-saved <span className="font-semibold text-emerald-600 tabular-nums">{fmt(weekNetDifference)}</span> straight into Savings Stash 💰</>
-            ) : weekNetDifference < 0 ? (
-              <>Auto-deducted <span className="font-semibold text-amber-700 tabular-nums">{fmt(Math.abs(weekNetDifference))}</span> from Savings Stash 📉</>
-            ) : (
-              <>Balanced budget · Zero net change to Savings Stash 🎯</>
-            )
-          ) : isOverBudget ? (
-            <>No stress at all — your Savings Stash automatically covers this <span className="font-semibold text-amber-700 tabular-nums">{fmt(overAmount)}</span> so your goals stay on track.</>
-          ) : (
-            <>
-              You can spend{' '}
-              <span className="text-emerald-600 font-semibold tabular-nums">{fmt(combinedDailyPace)}/day</span>
-              {' '}for{' '}
-              <span className="text-foreground font-semibold">{daysLeft} more day{daysLeft !== 1 ? 's' : ''}</span>
-            </>
-          )}
-        </p>
-
-        {/* Thin progress */}
-        <div className="mt-6 sm:mt-8 max-w-xs mx-auto px-4 sm:px-0">
-          <div className="h-1.5 w-full bg-muted/60 rounded-full overflow-hidden">
-            <div
-              className={cn(
-                "h-full rounded-full transition-all",
-                !isCurrentWeek
-                  ? (weekNetDifference >= 0 ? "bg-emerald-500" : "bg-amber-500")
-                  : (isOverBudget ? "bg-amber-500" : "bg-emerald-500")
-              )}
-              style={{ width: `${!isCurrentWeek ? 100 : Math.min(100, (dayOfWeek / 7) * 100)}%` }}
-            />
-          </div>
-          <div className="flex justify-between mt-2.5 text-[9px] sm:text-[10px] font-bold text-muted-foreground/60 uppercase tracking-widest">
-            <span>{format(now, 'EEEE')}</span>
-            <span>{!isCurrentWeek ? 'Week Complete (7/7d)' : `${daysLeft} Day${daysLeft !== 1 ? 's' : ''} Left`}</span>
+      {isCurrentWeek && snapshot.isTravelWeek && (snapshot.weekAllowancePlan?.homeDaysCount ?? 0) === 0 ? (
+        <div className="text-center pt-3 sm:pt-6 pb-2">
+          <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.2em] text-sky-600">
+            ✈️ Holiday Mode · {snapshot.activeTrip?.name || 'Active Trip'}
+          </span>
+          <h1 className="text-4xl xs:text-5xl sm:text-6xl md:text-7xl font-display font-black mt-2.5 sm:mt-4 mb-2 sm:mb-3 tracking-tight tabular-nums break-words text-sky-600">
+            {fmt(snapshot.travelPoolRemaining)}
+          </h1>
+          <p className="text-xs sm:text-base text-muted-foreground max-w-md mx-auto px-2">
+            Remaining in your Travel Pool ({fmt(snapshot.travelPoolSpent)} spent of {fmt(snapshot.travelPoolAmount)} funded). Normal weekly spending is paused while you're away!
+          </p>
+          <div className="mt-4 flex items-center justify-center gap-2">
+            <Button size="sm" className="bg-sky-500 hover:bg-sky-600 text-white font-bold gap-1.5" onClick={() => navigate('/')}>
+              <Plane className="w-3.5 h-3.5" /> Open Live Holiday Hub
+            </Button>
           </div>
         </div>
-      </div>
+      ) : (
+        <div className="text-center pt-3 sm:pt-6 pb-2">
+          <span className={cn(
+            "text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.2em]",
+            !isCurrentWeek
+              ? (weekNetDifference >= 0 ? "text-emerald-600" : "text-amber-700")
+              : (isOverBudget ? "text-amber-700" : "text-muted-foreground/70")
+          )}>
+            {!isCurrentWeek
+              ? (weekNetDifference > 0 ? 'Week Closed · Underspent' : weekNetDifference < 0 ? 'Week Closed · Overspent' : 'Week Closed · On Target')
+              : (isOverBudget
+                  ? 'Slightly Over Budget This Week'
+                  : (snapshot.weekAllowancePlan?.tripDaysCount ?? 0) > 0
+                  ? `Safe to Spend (${snapshot.weekAllowancePlan?.homeDaysCount} Home Days)`
+                  : 'Safe to Spend This Week')}
+          </span>
+          <h1 className={cn(
+            "text-4xl xs:text-5xl sm:text-6xl md:text-7xl font-display font-black mt-2.5 sm:mt-4 mb-2 sm:mb-3 tracking-tight tabular-nums break-words",
+            !isCurrentWeek
+              ? (weekNetDifference >= 0 ? "text-emerald-600" : "text-amber-700")
+              : (isOverBudget ? "text-amber-700" : "text-[#FF2EB8]")
+          )}>
+            {!isCurrentWeek
+              ? (weekNetDifference >= 0 ? `+${fmt(weekNetDifference)}` : `−${fmt(Math.abs(weekNetDifference))}`)
+              : (isOverBudget ? `−${fmt(overAmount)}` : fmt(combinedSafeToSpend))}
+          </h1>
+          <p className="text-xs sm:text-base text-muted-foreground max-w-md mx-auto px-2">
+            {!isCurrentWeek ? (
+              weekNetDifference > 0 ? (
+                <>Auto-saved <span className="font-semibold text-emerald-600 tabular-nums">{fmt(weekNetDifference)}</span> straight into Savings Stash 💰</>
+              ) : weekNetDifference < 0 ? (
+                <>Auto-deducted <span className="font-semibold text-amber-700 tabular-nums">{fmt(Math.abs(weekNetDifference))}</span> from Savings Stash 📉</>
+              ) : (
+                <>Balanced budget · Zero net change to Savings Stash 🎯</>
+              )
+            ) : isOverBudget ? (
+              <>No stress at all — your Savings Stash automatically covers this <span className="font-semibold text-amber-700 tabular-nums">{fmt(overAmount)}</span> so your goals stay on track.</>
+            ) : (
+              <>
+                You can spend{' '}
+                <span className="text-emerald-600 font-semibold tabular-nums">{fmt(combinedDailyPace)}/day</span>
+                {' '}for{' '}
+                <span className="text-foreground font-semibold">{daysLeft} more day{daysLeft !== 1 ? 's' : ''}</span>
+              </>
+            )}
+          </p>
+
+          {/* Thin progress */}
+          <div className="mt-6 sm:mt-8 max-w-xs mx-auto px-4 sm:px-0">
+            <div className="h-1.5 w-full bg-muted/60 rounded-full overflow-hidden">
+              <div
+                className={cn(
+                  "h-full rounded-full transition-all",
+                  !isCurrentWeek
+                    ? (weekNetDifference >= 0 ? "bg-emerald-500" : "bg-amber-500")
+                    : (isOverBudget ? "bg-amber-500" : "bg-emerald-500")
+                )}
+                style={{ width: `${!isCurrentWeek ? 100 : Math.min(100, (dayOfWeek / 7) * 100)}%` }}
+              />
+            </div>
+            <div className="flex justify-between mt-2.5 text-[9px] sm:text-[10px] font-bold text-muted-foreground/60 uppercase tracking-widest">
+              <span>{format(now, 'EEEE')}</span>
+              <span>{!isCurrentWeek ? 'Week Complete (7/7d)' : `${daysLeft} Day${daysLeft !== 1 ? 's' : ''} Left`}</span>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* === BILLS & POTS PROTECTED VERIFICATION BAR === */}
       {snapshot.weekAllowancePlan && snapshot.weekAllowancePlan.segments.length > 0 && (() => {
@@ -1390,7 +1431,7 @@ export default function FinanceBudget() {
               subtitle={<span>{fmt(snapshot.travelPoolSpent)} spent · <span className="text-muted-foreground/50">{fmtGbp(snapshot.travelPoolRemaining)} left</span></span>}
               valueClassName="text-sky-500"
               className="bg-white border-2 border-sky-200 shadow-[4px_4px_0px_0px_rgba(14,165,233,0.06)]"
-              onAction={() => navigate('/finance/travel')}
+              onAction={() => navigate('/travel/trips')}
             />
           ) : (
             <MetricCard

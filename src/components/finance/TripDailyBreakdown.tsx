@@ -4,14 +4,21 @@ import { Badge } from '@/components/ui/badge';
 import { CalendarDays } from 'lucide-react';
 import { format, differenceInCalendarDays, startOfDay, addDays, isSameDay, getDay } from 'date-fns';
 import type { FinanceTransaction } from '@/hooks/useFinanceData';
-import { formatCurrency, baseAmt, parseUkDate } from '@/lib/financeUtils';
+import type { FinanceTrip } from '@/hooks/useFinanceTrips';
+import { formatCurrency, parseUkDate } from '@/lib/financeUtils';
+import { getTripTransactions, parseLocalDateOnly, tripTxNetBase } from '@/lib/tripEngine';
 
 interface TripDailyBreakdownProps {
   tripId: string;
-  startDate: Date | null;
-  endDate: Date | null;
+  trip?: FinanceTrip;
+  startDate: Date | string | null;
+  endDate: Date | string | null;
+  goalId?: string | null;
   poolTotal: number;
   transactions: FinanceTransaction[];
+  allTrips?: FinanceTrip[];
+  selectedDate?: Date | null;
+  onSelectDate?: (date: Date | null) => void;
   className?: string;
   currency?: string;
 }
@@ -32,7 +39,18 @@ interface DayCell {
 }
 
 export function TripDailyBreakdown({
-  tripId, startDate, endDate, poolTotal, transactions, className, currency = 'GBP',
+  tripId,
+  trip,
+  startDate,
+  endDate,
+  goalId,
+  poolTotal,
+  transactions,
+  allTrips,
+  selectedDate,
+  onSelectDate,
+  className,
+  currency = 'GBP',
 }: TripDailyBreakdownProps) {
   const fmt = (n: number) => formatCurrency(n, currency);
   const symbol = currency === 'GBP' ? '£' : currency === 'EUR' ? '€' : '$';
@@ -43,20 +61,27 @@ export function TripDailyBreakdown({
   };
 
   const data = useMemo(() => {
-    if (!startDate || !endDate) return null;
+    const start = parseLocalDateOnly(startDate);
+    const end = parseLocalDateOnly(endDate);
+    if (!start || !end) return null;
     const today = startOfDay(new Date());
-    const start = startOfDay(startDate);
-    const end = startOfDay(endDate);
     const totalDays = Math.max(1, differenceInCalendarDays(end, start) + 1);
     const dailyEven = poolTotal / totalDays;
 
-    const tripTxs = transactions.filter(tx => {
-      if (tx.is_transfer || tx.amount >= 0) return false;
-      if ((tx as any).trip_id === tripId) return true;
-      // Auto-include any spend during trip dates (untagged travel spend)
-      const d = startOfDay(parseUkDate(tx.posted_at));
-      return d >= start && d <= end;
-    });
+    const syntheticTrip: FinanceTrip = trip || {
+      id: tripId,
+      user_id: '',
+      name: '',
+      start_date: format(start, 'yyyy-MM-dd'),
+      end_date: format(end, 'yyyy-MM-dd'),
+      goal_id: goalId || null,
+      checklist: [],
+      notes: null,
+      created_at: '',
+      updated_at: '',
+    };
+
+    const tripTxs = getTripTransactions(syntheticTrip, transactions, allTrips || [syntheticTrip]);
 
     // Build calendar grid: pad start to Monday, end to Sunday
     const padStart = mondayIndex(start);
@@ -74,10 +99,13 @@ export function TripDailyBreakdown({
       const dayTxs = inTrip
         ? tripTxs.filter(tx => isSameDay(startOfDay(parseUkDate(tx.posted_at)), d))
         : [];
-      const spent = dayTxs.reduce((s, tx) => s + Math.abs(baseAmt(tx)), 0);
+      const spent = Math.max(0, Math.round(dayTxs.reduce((s, tx) => s + tripTxNetBase(tx), 0) * 100) / 100);
       if (inTrip) totalSpent += spent;
       cells.push({
-        date: d, dayNum, spent, txCount: dayTxs.length,
+        date: d,
+        dayNum,
+        spent,
+        txCount: dayTxs.length,
         isFuture: d > today,
         isToday: isSameDay(d, today),
         inTrip,
@@ -90,24 +118,27 @@ export function TripDailyBreakdown({
 
     const maxDaySpend = Math.max(dailyEven, ...cells.map(c => c.spent));
     return { weeks, dailyEven, maxDaySpend, totalSpent, totalDays };
-  }, [tripId, startDate, endDate, poolTotal, transactions]);
+  }, [tripId, trip, startDate, endDate, goalId, poolTotal, transactions, allTrips]);
 
   if (!data) return null;
 
   return (
     <Card className={className}>
-      <CardContent className="p-5">
-        <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
+      <CardContent className="p-4 sm:p-5">
+        <div className="flex items-center justify-between mb-3 sm:mb-4 flex-wrap gap-2">
           <p className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground flex items-center gap-1.5">
-            <CalendarDays className="w-3.5 h-3.5" /> Daily Breakdown
+            <CalendarDays className="w-3.5 h-3.5 text-sky-500" /> Daily Breakdown
           </p>
           <div className="flex items-center gap-2">
+            {onSelectDate && (
+              <span className="text-[10px] text-muted-foreground hidden sm:inline">Tap a day to filter feed</span>
+            )}
             <Badge variant="outline" className="text-[10px]">Target {fmt(data.dailyEven)}/day</Badge>
           </div>
         </div>
 
         {/* Weekday header */}
-        <div className="grid grid-cols-7 gap-1.5 mb-1.5">
+        <div className="grid grid-cols-7 gap-1 sm:gap-1.5 mb-1.5">
           {WEEKDAY_LABELS.map(l => (
             <div key={l} className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/60 text-center">
               {l}
@@ -116,22 +147,31 @@ export function TripDailyBreakdown({
         </div>
 
         {/* Calendar grid */}
-        <div className="space-y-1.5">
+        <div className="space-y-1 sm:space-y-1.5">
           {data.weeks.map((week, wi) => (
-            <div key={wi} className="grid grid-cols-7 gap-1.5">
+            <div key={wi} className="grid grid-cols-7 gap-1 sm:gap-1.5">
               {week.map((c, ci) => {
                 if (!c.inTrip) {
                   return <div key={ci} className="aspect-square rounded-md bg-muted/20" />;
                 }
                 const overBudget = c.spent > data.dailyEven && data.dailyEven > 0;
                 const heightPct = data.maxDaySpend > 0 ? (c.spent / data.maxDaySpend) * 100 : 0;
+                const isSelected = Boolean(selectedDate && isSameDay(selectedDate, c.date));
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={ci}
-                    className={`aspect-square rounded-md border relative overflow-hidden flex flex-col p-1.5 ${
-                      c.isToday ? 'border-sky-500 border-2' :
-                      c.isFuture ? 'border-border/40 bg-muted/10' :
-                      'border-border bg-card'
+                    onClick={() => onSelectDate?.(isSelected ? null : c.date)}
+                    className={`aspect-square rounded-md border relative overflow-hidden flex flex-col p-1 sm:p-1.5 text-left transition-all ${
+                      onSelectDate ? 'cursor-pointer hover:border-sky-400 active:scale-95' : 'cursor-default'
+                    } ${
+                      isSelected
+                        ? 'border-sky-600 ring-2 ring-sky-500/30 bg-sky-50/50 dark:bg-sky-950/30'
+                        : c.isToday
+                        ? 'border-sky-500 border-2'
+                        : c.isFuture
+                        ? 'border-border/40 bg-muted/10'
+                        : 'border-border bg-card'
                     }`}
                   >
                     {/* Spend fill from bottom */}
@@ -146,9 +186,9 @@ export function TripDailyBreakdown({
                       />
                     )}
                     {/* Date label */}
-                    <div className="relative flex items-start justify-between">
-                      <span className={`text-[11px] font-bold leading-none ${
-                        c.isToday ? 'text-sky-500' :
+                    <div className="relative flex items-start justify-between w-full">
+                      <span className={`text-[10px] sm:text-[11px] font-bold leading-none ${
+                        c.isToday ? 'text-sky-600' :
                         c.isFuture ? 'text-muted-foreground/50' :
                         'text-foreground'
                       }`}>
@@ -163,7 +203,7 @@ export function TripDailyBreakdown({
                     {/* Spend amount */}
                     <div className="relative mt-auto">
                       {c.spent > 0 ? (
-                        <p className={`text-[10px] font-bold tabular-nums leading-tight ${
+                        <p className={`text-[9px] sm:text-[10px] font-bold tabular-nums leading-tight ${
                           overBudget ? 'text-orange-600 dark:text-orange-400' : 'text-foreground'
                         }`}>
                           {fmtCompact(c.spent)}
@@ -172,7 +212,7 @@ export function TripDailyBreakdown({
                         <p className="text-[10px] text-muted-foreground/40 leading-tight">—</p>
                       ) : null}
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -181,7 +221,7 @@ export function TripDailyBreakdown({
 
         {/* Footer summary */}
         <div className="flex items-center justify-between mt-4 pt-3 border-t text-[11px]">
-          <span className="text-muted-foreground">Trip total</span>
+          <span className="text-muted-foreground">On-trip total</span>
           <span className="font-bold tabular-nums">{fmt(data.totalSpent)} <span className="text-muted-foreground font-normal">over {data.totalDays} days</span></span>
         </div>
       </CardContent>

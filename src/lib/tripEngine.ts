@@ -1,0 +1,422 @@
+import {
+  addDays,
+  differenceInCalendarDays,
+  isSameDay,
+  startOfDay,
+} from 'date-fns';
+import type { FinanceTransaction, FinanceGoal } from '@/hooks/useFinanceData';
+import type { FinanceTrip } from '@/hooks/useFinanceTrips';
+import { baseAmt, parseUkDate } from './financeUtils';
+import { deduplicateTransactions } from './deduplication';
+
+/**
+ * Safely parses a YYYY-MM-DD string or Date into a local calendar Date at 00:00:00.000.
+ * Avoids UTC midnight timezone shift bugs where `new Date("2026-11-28")` can become the prior day.
+ */
+export function parseLocalDateOnly(value: string | Date | null | undefined): Date | null {
+  if (!value) return null;
+  if (value instanceof Date) {
+    if (isNaN(value.getTime())) return null;
+    return new Date(value.getFullYear(), value.getMonth(), value.getDate());
+  }
+  const str = String(value).trim();
+  const match = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (match) {
+    const year = parseInt(match[1], 10);
+    const month = parseInt(match[2], 10) - 1;
+    const day = parseInt(match[3], 10);
+    return new Date(year, month, day);
+  }
+  const fallback = new Date(str);
+  if (isNaN(fallback.getTime())) return null;
+  return new Date(fallback.getFullYear(), fallback.getMonth(), fallback.getDate());
+}
+
+/** Lightweight internal-transfer check (mirrors policyEngine without circular imports) */
+function isInternalTransferLike(tx: FinanceTransaction): boolean {
+  if (tx.is_transfer) return true;
+  const status = (tx as any).transfer_status;
+  if (status === 'confirmed' || status === 'auto_confirmed') return true;
+  const text = `${tx.merchant || ''} ${tx.description || ''} ${(tx as any).raw?.message || ''}`.toLowerCase();
+  if (text.includes('batchbase') || text.includes('batch base') || text.includes('venture') || text.includes('advisory')) {
+    return false;
+  }
+  return (
+    text.includes('transfer from savings') ||
+    text.includes('transfer to savings') ||
+    text.includes('savings transfer') ||
+    text.includes('internal transfer')
+  );
+}
+
+/** True if the user explicitly marked this transaction as NOT trip spend */
+export function isTxExcludedFromTrip(tx: FinanceTransaction): boolean {
+  return Boolean((tx.raw as any)?.exclude_from_trip === true);
+}
+
+/** True if a specific calendar day falls inside a trip's [start_date, end_date] inclusive window */
+export function isTripActiveOnDate(date: Date, trip: FinanceTrip): boolean {
+  const s = parseLocalDateOnly(trip.start_date);
+  const e = parseLocalDateOnly(trip.end_date);
+  if (!s || !e) return false;
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  return d >= s && d <= e;
+}
+
+/** Returns the first trip whose [start_date, end_date] window contains `date`, or null */
+export function getActiveTripOnDate(date: Date, trips: FinanceTrip[]): FinanceTrip | null {
+  for (const t of trips) {
+    if (isTripActiveOnDate(date, t)) return t;
+  }
+  return null;
+}
+
+export type TripStatus = 'active' | 'upcoming' | 'past' | 'undated';
+
+export function getTripStatus(trip: FinanceTrip, now: Date = new Date()): TripStatus {
+  const s = parseLocalDateOnly(trip.start_date);
+  const e = parseLocalDateOnly(trip.end_date);
+  if (!s || !e) return 'undated';
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (today >= s && today <= e) return 'active';
+  if (today < s) return 'upcoming';
+  return 'past';
+}
+
+/**
+ * Determines which trip (if any) a transaction belongs to.
+ * Single source of truth used across Weekly Budget, Monthly Report, Dashboard, Pools, Transactions, and Travel views.
+ *
+ * Rules:
+ * 1. Transfers, work reimbursements, fixed bills, and non-refund income never count as trip spend.
+ * 2. Transactions with `raw.exclude_from_trip === true` are explicitly excluded (counted back in normal budget).
+ * 3. Explicit `tx.trip_id` always binds the transaction to that trip.
+ * 4. Explicit `tx.goal_id` matching a trip's linked `goal_id` binds the transaction to that trip;
+ *    if `tx.goal_id` points to a DIFFERENT non-trip pot, it stays in that pot and is NOT auto-captured by a trip.
+ * 5. Otherwise, any variable expense (or friend payback refund) posted on a date within a trip's `[start_date, end_date]`
+ *    is automatically captured by that trip (fixes the bug where Postgres `is_travel_spend DEFAULT false` dropped 100% of card spend).
+ */
+export function resolveTripForTransaction(
+  tx: FinanceTransaction,
+  trips: FinanceTrip[],
+): FinanceTrip | null {
+  if (!trips || trips.length === 0) return null;
+
+  // Exclude transfers, work claims, fixed bills
+  if (isInternalTransferLike(tx)) return null;
+  if (tx.is_reimbursable) return null;
+  if (tx.is_fixed || (tx as any).fixed_expense_id) return null;
+
+  // Only expenses OR explicit friend payback / refunds (which net down trip spend)
+  const isRefundCredit = tx.amount > 0 && Boolean((tx as any).is_refund);
+  if (tx.amount >= 0 && !isRefundCredit) return null;
+
+  // Respect explicit user exclusion
+  if (isTxExcludedFromTrip(tx)) return null;
+
+  // 1. Explicit trip_id
+  const txTripId = (tx as any).trip_id as string | null | undefined;
+  if (txTripId) {
+    return trips.find(t => t.id === txTripId) || null;
+  }
+
+  // 2. Explicit goal_id
+  const txGoalId = (tx as any).goal_id as string | null | undefined;
+  if (txGoalId) {
+    const linkedTrip = trips.find(t => t.goal_id === txGoalId) || null;
+    // If assigned to a trip's linked pot, it belongs to that trip.
+    // If assigned to a different non-trip pot (e.g. Christmas, Office), do NOT capture it into a trip.
+    return linkedTrip;
+  }
+
+  // 3. Automatic date-window capture during holiday dates
+  const txDate = parseUkDate(tx.posted_at);
+  if (!txDate || isNaN(txDate.getTime())) return null;
+  return getActiveTripOnDate(txDate, trips);
+}
+
+/**
+ * Returns true if a transaction should be excluded from normal living spend (Weekly/Monthly/Dashboard)
+ * because it belongs to a trip (either by explicit link or auto-captured by trip dates).
+ */
+export function isTxInAnyTripSpend(tx: FinanceTransaction, trips: FinanceTrip[]): boolean {
+  return resolveTripForTransaction(tx, trips) !== null;
+}
+
+/**
+ * Returns all deduplicated transactions belonging to `trip`, sorted newest-first.
+ */
+export function getTripTransactions(
+  trip: FinanceTrip,
+  transactions: FinanceTransaction[],
+  allTrips: FinanceTrip[] = [trip],
+): FinanceTransaction[] {
+  const { cleaned } = deduplicateTransactions(transactions);
+  const tripsList = allTrips.some(t => t.id === trip.id) ? allTrips : [...allTrips, trip];
+
+  return cleaned
+    .filter(tx => resolveTripForTransaction(tx, tripsList)?.id === trip.id)
+    .sort((a, b) => parseUkDate(b.posted_at).getTime() - parseUkDate(a.posted_at).getTime());
+}
+
+/** Signed net spend of a trip transaction in base currency (+expense, -refund) */
+export function tripTxNetBase(tx: FinanceTransaction): number {
+  const amt = Math.abs(baseAmt(tx));
+  if (tx.amount > 0 && (tx as any).is_refund) return -amt;
+  return amt;
+}
+
+export interface TripDailyBucket {
+  date: Date;
+  dayNum: number;
+  spent: number;
+  txCount: number;
+  transactions: FinanceTransaction[];
+  isFuture: boolean;
+  isToday: boolean;
+}
+
+export interface TripPoolStats {
+  status: TripStatus;
+  hasLinkedPool: boolean;
+  totalDays: number;
+  dayIndex: number;           // 1..totalDays (clamped)
+  daysRemaining: number;      // inclusive of today while active (1..totalDays)
+  daysUntilTrip: number;      // >0 if upcoming
+  daysLeftAfterToday: number; // 0 on last day
+
+  /** Total money funded for this trip (current assigned_amount + already-settled pot spends) in base currency */
+  totalFundedBudget: number;
+  /** Current DB assigned_amount of the linked goal in base currency */
+  currentAssignedBase: number;
+  /** Transactions already settled/deducted via goal_id === trip.goal_id (in base currency) */
+  settledSpent: number;
+  /** Live trip transactions NOT yet permanently deducted from goal.assigned_amount (in base currency) */
+  unsettledSpent: number;
+  /** Number of transactions not yet permanently settled onto the pot */
+  unsettledTransactions: FinanceTransaction[];
+  /** Net total spent across pre-trip + on-trip (settledSpent + unsettledSpent) */
+  totalSpent: number;
+  /** Pre-trip bookings dated before trip.start_date */
+  preTripSpent: number;
+  /** On-trip spending dated on or after trip.start_date */
+  onTripSpent: number;
+  /** True remaining balance in the travel pool (can be negative if overspent!) */
+  poolRemaining: number;
+  /** Clamped remaining (>= 0) for progress displays */
+  poolRemainingClamped: number;
+  /** Over-budget amount (> 0 only if poolRemaining < 0) */
+  overspentAmount: number;
+  /** Percentage of totalFundedBudget used (0..100+) */
+  pctUsed: number;
+
+  /** Budget available at Day 1 start after pre-trip bookings */
+  groundBudget: number;
+  /** Even baseline daily target across trip days on the ground */
+  dailyBudgetEven: number;
+  /** Net spend today */
+  spentToday: number;
+  /** Adaptive daily target for today (start-of-today remaining ÷ daysRemaining) — NO double-counting! */
+  dailyBudgetForToday: number;
+  /** Remaining allowance for today (dailyBudgetForToday - spentToday; can be negative) */
+  todayLeft: number;
+  /** Percentage of today's allowance used (0..100) */
+  todayPctUsed: number;
+
+  /** Average daily burn across elapsed days of the trip */
+  dailyBurnRate: number;
+  /** Projected total on-trip spend at current burn rate */
+  projectedOnTripEnd: number;
+  /** Projected total trip spend (pre-trip + projected on-trip) */
+  projectedTotalEnd: number;
+  /** On-trip pacing delta: positive = over pace, negative = under pace */
+  pacingDelta: number;
+
+  /** All deduplicated transactions belonging to this trip (newest first) */
+  tripTransactions: FinanceTransaction[];
+  /** Day-by-day breakdown across trip window */
+  dailyBreakdown: TripDailyBucket[];
+  maxDaySpend: number;
+  /** True if there are unsettled transactions OR the trip is past with unsettled spend */
+  needsSettlement: boolean;
+}
+
+export function computeTripPoolStats(params: {
+  trip: FinanceTrip;
+  goal: FinanceGoal | null;
+  transactions: FinanceTransaction[];
+  allTrips?: FinanceTrip[];
+  convertToBase: (amount: number, currency: string) => number;
+  now?: Date;
+}): TripPoolStats {
+  const {
+    trip,
+    goal,
+    transactions,
+    allTrips = [trip],
+    convertToBase,
+    now = new Date(),
+  } = params;
+
+  const today = startOfDay(now);
+  const start = parseLocalDateOnly(trip.start_date);
+  const end = parseLocalDateOnly(trip.end_date);
+  const status = getTripStatus(trip, now);
+
+  const totalDays = start && end ? Math.max(1, differenceInCalendarDays(end, start) + 1) : 1;
+  const dayIndex = start
+    ? Math.min(totalDays, Math.max(1, differenceInCalendarDays(today, start) + 1))
+    : 1;
+  const daysRemaining = end
+    ? status === 'upcoming'
+      ? totalDays
+      : status === 'past'
+      ? 0
+      : Math.max(1, differenceInCalendarDays(end, today) + 1)
+    : 1;
+  const daysLeftAfterToday = end && status === 'active'
+    ? Math.max(0, differenceInCalendarDays(end, today))
+    : 0;
+  const daysUntilTrip = start && status === 'upcoming'
+    ? Math.max(0, differenceInCalendarDays(start, today))
+    : 0;
+
+  const tripTransactions = getTripTransactions(trip, transactions, allTrips);
+
+  let settledSpent = 0;
+  let unsettledSpent = 0;
+  let preTripSpent = 0;
+  let onTripSpent = 0;
+  let spentToday = 0;
+  const unsettledTransactions: FinanceTransaction[] = [];
+
+  for (const tx of tripTransactions) {
+    const net = tripTxNetBase(tx);
+    const txDate = startOfDay(parseUkDate(tx.posted_at));
+    const isAlreadyDeductedFromGoal = Boolean(trip.goal_id && (tx as any).goal_id === trip.goal_id);
+
+    if (isAlreadyDeductedFromGoal) {
+      settledSpent += net;
+    } else {
+      unsettledSpent += net;
+      unsettledTransactions.push(tx);
+    }
+
+    if (start && txDate < start) {
+      preTripSpent += net;
+    } else {
+      onTripSpent += net;
+    }
+
+    if (isSameDay(txDate, today)) {
+      spentToday += net;
+    }
+  }
+
+  settledSpent = Math.round(settledSpent * 100) / 100;
+  unsettledSpent = Math.round(unsettledSpent * 100) / 100;
+  preTripSpent = Math.round(preTripSpent * 100) / 100;
+  onTripSpent = Math.round(onTripSpent * 100) / 100;
+  spentToday = Math.round(spentToday * 100) / 100;
+
+  const totalSpent = Math.round((settledSpent + unsettledSpent) * 100) / 100;
+
+  const hasLinkedPool = Boolean(goal);
+  const currentAssignedBase = goal
+    ? Math.round(convertToBase(goal.assigned_amount || 0, goal.currency || 'GBP') * 100) / 100
+    : 0;
+
+  // Total funded budget = what's currently still in assigned_amount + what was already deducted via goal_id
+  const totalFundedBudget = Math.max(
+    0,
+    Math.round((currentAssignedBase + Math.max(0, settledSpent)) * 100) / 100,
+  );
+
+  // Live remaining = currentAssignedBase - unsettledSpent (exact, zero double-deduction!)
+  const poolRemaining = Math.round((currentAssignedBase - unsettledSpent) * 100) / 100;
+  const poolRemainingClamped = Math.max(0, poolRemaining);
+  const overspentAmount = poolRemaining < 0 ? Math.abs(poolRemaining) : 0;
+  const pctUsed = totalFundedBudget > 0 ? (Math.max(0, totalSpent) / totalFundedBudget) * 100 : 0;
+
+  // Ground budget = budget left on Day 1 after pre-trip bookings (flights, hotels, etc.)
+  const groundBudget = Math.round((totalFundedBudget - Math.max(0, preTripSpent)) * 100) / 100;
+  const dailyBudgetEven = totalDays > 0 ? Math.max(0, groundBudget) / totalDays : 0;
+
+  // Start-of-today remaining pool (before today's spend) — avoids double-counting spentToday!
+  const startOfTodayRemaining = poolRemaining + spentToday;
+  const dailyBudgetForToday = daysRemaining > 0 ? Math.max(0, startOfTodayRemaining) / daysRemaining : 0;
+  const todayLeft = Math.round((dailyBudgetForToday - spentToday) * 100) / 100;
+  const todayPctUsed = dailyBudgetForToday > 0
+    ? Math.min(100, (Math.max(0, spentToday) / dailyBudgetForToday) * 100)
+    : spentToday > 0
+    ? 100
+    : 0;
+
+  const elapsedDays = status === 'active' ? dayIndex : status === 'past' ? totalDays : 0;
+  const dailyBurnRate = elapsedDays > 0 ? Math.max(0, onTripSpent) / elapsedDays : 0;
+  const projectedOnTripEnd = status === 'active'
+    ? Math.max(0, onTripSpent) + dailyBurnRate * daysLeftAfterToday
+    : Math.max(0, onTripSpent);
+  const projectedTotalEnd = Math.max(0, preTripSpent) + projectedOnTripEnd;
+
+  const idealOnTripSpentByNow = (dayIndex / totalDays) * Math.max(0, groundBudget);
+  const pacingDelta = Math.round((onTripSpent - idealOnTripSpentByNow) * 100) / 100;
+
+  // Day-by-day breakdown
+  const dailyBreakdown: TripDailyBucket[] = [];
+  if (start && end) {
+    for (let i = 0; i < totalDays; i++) {
+      const d = addDays(start, i);
+      const dayTxs = tripTransactions.filter(tx => isSameDay(startOfDay(parseUkDate(tx.posted_at)), d));
+      const spent = Math.round(dayTxs.reduce((s, tx) => s + tripTxNetBase(tx), 0) * 100) / 100;
+      dailyBreakdown.push({
+        date: d,
+        dayNum: i + 1,
+        spent,
+        txCount: dayTxs.length,
+        transactions: dayTxs,
+        isFuture: d > today,
+        isToday: isSameDay(d, today),
+      });
+    }
+  }
+
+  const maxDaySpend = Math.max(dailyBudgetEven, ...dailyBreakdown.map(d => Math.max(0, d.spent)));
+  const needsSettlement = Boolean(hasLinkedPool && unsettledTransactions.length > 0);
+
+  return {
+    status,
+    hasLinkedPool,
+    totalDays,
+    dayIndex,
+    daysRemaining,
+    daysUntilTrip,
+    daysLeftAfterToday,
+    totalFundedBudget,
+    currentAssignedBase,
+    settledSpent,
+    unsettledSpent,
+    unsettledTransactions,
+    totalSpent,
+    preTripSpent,
+    onTripSpent,
+    poolRemaining,
+    poolRemainingClamped,
+    overspentAmount,
+    pctUsed,
+    groundBudget,
+    dailyBudgetEven,
+    spentToday,
+    dailyBudgetForToday,
+    todayLeft,
+    todayPctUsed,
+    dailyBurnRate,
+    projectedOnTripEnd,
+    projectedTotalEnd,
+    pacingDelta,
+    tripTransactions,
+    dailyBreakdown,
+    maxDaySpend,
+    needsSettlement,
+  };
+}

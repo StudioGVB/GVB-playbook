@@ -1,4 +1,5 @@
 import { useMemo, useState, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -23,6 +24,7 @@ import { useWeeklyBoosts } from '@/hooks/useWeeklyBoosts';
 import { useFinanceTrips } from '@/hooks/useFinanceTrips';
 import { useWeekTypes } from '@/hooks/useWeekTypes';
 import { computePolicySnapshot, computeRequiredGoalSavingsMonthly, computeWeekVariableSpend, isInternalTransferTx, isInAnyTrip } from '@/lib/policyEngine';
+import { isTxInAnyTripSpend, tripTxNetBase } from '@/lib/tripEngine';
 import {
   computeMonthDailyAllowancePlan,
   computeMonthStashSweepSummary,
@@ -41,7 +43,7 @@ import {
   Lock, TrendingUp, TrendingDown, Minus, DollarSign,
   Pencil, Gauge, LayoutGrid, Sparkles,
   Award, MapPin, BarChart3, PiggyBank, Percent, CheckCircle2, Clock,
-  Flame, Calendar,
+  Flame, Calendar, Plane,
 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -268,6 +270,7 @@ export default function FinanceMonthly() {
       if (tx.transfer_status === 'confirmed' || tx.transfer_status === 'auto_confirmed') continue;
       if (isInternalTransferTx(tx)) continue;
       if ((tx as any).goal_id || (tx as any).is_travel_spend || (tx as any).trip_id) continue;
+      if (isTxInAnyTripSpend(tx, trips)) continue;
       if (cat?.exclude_from_reports) continue;
 
       const amt = Math.abs(baseAmt(tx));
@@ -328,6 +331,7 @@ export default function FinanceMonthly() {
       if (tx.transfer_status === 'confirmed' || tx.transfer_status === 'auto_confirmed') continue;
       if (isInternalTransferTx(tx)) continue;
       if ((tx as any).goal_id || (tx as any).is_travel_spend || (tx as any).trip_id) continue;
+      if (isTxInAnyTripSpend(tx, trips)) continue;
       const fixedFlag = isFixedTx(tx);
       const fixedOverage = Number((tx as any).fixed_overage_amount) || 0;
       if (fixedFlag && fixedOverage <= 0) continue;
@@ -350,7 +354,17 @@ export default function FinanceMonthly() {
     for (const r of reimbursementsOn(monthIso)) incomeTotal += r.amount;
 
     return { essentialSpent, funSpent, fixedSpent, incomeTotal, variableCategoryBreakdown, paidFixedTxns, dailyData };
-  }, [monthTxns, catMap, essentialCatIds, monthStart, isFixedTx, reimbursementsOn]);
+  }, [monthTxns, catMap, essentialCatIds, monthStart, isFixedTx, reimbursementsOn, trips]);
+
+  // Separate holiday spend total in this month (transparent visibility without distorting normal living spend)
+  const tripSpentMonth = useMemo(() => {
+    let total = 0;
+    for (const tx of monthTxns) {
+      if (!isTxInAnyTripSpend(tx, trips)) continue;
+      total += tripTxNetBase(tx);
+    }
+    return Math.max(0, Math.round(total * 100) / 100);
+  }, [monthTxns, trips]);
 
   const variableSpent = essentialSpent + funSpent;
   const totalSpent = variableSpent + fixedSpent;
@@ -523,6 +537,7 @@ export default function FinanceMonthly() {
       if (tx.transfer_status === 'confirmed' || tx.transfer_status === 'auto_confirmed') continue;
       if (isInternalTransferTx(tx)) continue;
       if ((tx as any).goal_id || (tx as any).is_travel_spend || (tx as any).trip_id) continue;
+      if (isTxInAnyTripSpend(tx, trips)) continue;
       if (cat?.exclude_from_reports) continue;
       const amt = Math.abs(baseAmt(tx));
       if (isFixedTx(tx)) {
@@ -556,7 +571,7 @@ export default function FinanceMonthly() {
     for (const r of reimbursementsOn(prevMonthIso)) income += r.amount;
 
     return { essential, fun, fixed, income, total: essential + fun + fixed, catTotals };
-  }, [prevMonthTxns, catMap, essentialCatIds, isFixedTx, prevMonthStart, reimbursementsOn]);
+  }, [prevMonthTxns, catMap, essentialCatIds, isFixedTx, prevMonthStart, reimbursementsOn, trips]);
 
   // Pro-rated comparison scaling for month-to-date
   const daysInPrevMonth = useMemo(() => getDaysInMonth(prevMonthStart), [prevMonthStart]);
@@ -646,6 +661,7 @@ export default function FinanceMonthly() {
         if (tx.transfer_status === 'confirmed' || tx.transfer_status === 'auto_confirmed') continue;
         if (isInternalTransferTx(tx)) continue;
         if ((tx as any).goal_id || (tx as any).is_travel_spend || (tx as any).trip_id) continue;
+        if (isTxInAnyTripSpend(tx, trips)) continue;
         if (cat?.exclude_from_reports) continue;
 
         const amt = Math.abs(baseAmt(tx));
@@ -968,6 +984,7 @@ export default function FinanceMonthly() {
         if (tx.transfer_status === 'confirmed' || tx.transfer_status === 'auto_confirmed') return false;
         if (isInternalTransferTx(tx)) return false;
         if ((tx as any).goal_id || (tx as any).is_travel_spend || (tx as any).trip_id || isFixedTx(tx)) return false;
+        if (isTxInAnyTripSpend(tx, trips)) return false;
         const cat = catMap.get(tx.category_id || '');
         if (cat?.exclude_from_reports || cat?.type === 'income' || cat?.type === 'transfer') return false;
         const txDate = parseUkDate(tx.posted_at);
@@ -1082,7 +1099,7 @@ export default function FinanceMonthly() {
       noSpendPct,
       totalVariableSpent: days.reduce((s, d) => s + d.total, 0),
     };
-  }, [monthStart, monthTxns, catMap, isFixedTx, essentialCatIds]);
+  }, [monthStart, monthTxns, catMap, isFixedTx, essentialCatIds, trips]);
 
   const selectedMonthlyDayDate = useMemo(() => {
     if (selectedDayNum === null) return null;
@@ -1097,12 +1114,13 @@ export default function FinanceMonthly() {
       if (tx.transfer_status === 'confirmed' || tx.transfer_status === 'auto_confirmed') return false;
       if (isInternalTransferTx(tx)) return false;
       if ((tx as any).goal_id || (tx as any).is_travel_spend || (tx as any).trip_id || isFixedTx(tx)) return false;
+      if (isTxInAnyTripSpend(tx, trips)) return false;
       const cat = catMap.get(tx.category_id || '');
       if (cat?.exclude_from_reports || cat?.type === 'income' || cat?.type === 'transfer') return false;
       const txUkDateStr = format(parseUkDate(tx.posted_at), 'yyyy-MM-dd');
       return txUkDateStr === targetStr;
     }).sort((a, b) => parseUkDate(b.posted_at).getTime() - parseUkDate(a.posted_at).getTime());
-  }, [selectedMonthlyDayDate, monthTxns, catMap, isFixedTx]);
+  }, [selectedMonthlyDayDate, monthTxns, catMap, isFixedTx, trips]);
 
   const selectedMonthlyDayTotal = useMemo(() => {
     return selectedMonthlyDayTxns.reduce((sum, tx) => sum + Math.abs(baseAmt(tx)), 0);
@@ -1175,6 +1193,7 @@ export default function FinanceMonthly() {
       if (tx.transfer_status === 'confirmed' || tx.transfer_status === 'auto_confirmed') continue;
       if (isInternalTransferTx(tx)) continue;
       if ((tx as any).goal_id || (tx as any).is_travel_spend || (tx as any).trip_id || isFixedTx(tx)) continue;
+      if (isTxInAnyTripSpend(tx, trips)) continue;
       const catId = tx.category_id || '__uncategorised';
       if (catId !== selectedCategory.catId) continue;
       const key = canonicaliseMerchant(tx.merchant || tx.description || '');
@@ -1184,7 +1203,7 @@ export default function FinanceMonthly() {
     return Array.from(map.entries())
       .map(([name, data]) => ({ name, total: data.total, count: data.count }))
       .sort((a, b) => b.total - a.total);
-  }, [selectedCategory, monthTxns, isFixedTx]);
+  }, [selectedCategory, monthTxns, isFixedTx, trips]);
 
   const maxDaily = Math.max(...dailyData.map(d => d.essential + d.fun), targetDailyVariable * 1.2, 1);
 
@@ -1253,6 +1272,22 @@ export default function FinanceMonthly() {
         {/* TAB 1: MONTHLY TRACKER & SPEND                            */}
         {/* ========================================================= */}
         <TabsContent value="overview" className="mt-5 space-y-6 focus-visible:outline-none">
+
+          {tripSpentMonth > 0 && (
+            <div className="rounded-2xl border border-sky-200 bg-sky-50/80 dark:bg-sky-950/30 dark:border-sky-800/60 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-7 h-7 rounded-lg bg-sky-500/15 text-sky-600 flex items-center justify-center shrink-0">
+                  <Plane className="w-4 h-4" />
+                </div>
+                <p className="text-sky-950 dark:text-sky-100 leading-snug">
+                  <strong className="font-bold">{fmt(tripSpentMonth)}</strong> in holiday spend this month is isolated to your Travel Pool (excluded from normal living spend below).
+                </p>
+              </div>
+              <Button asChild variant="outline" size="sm" className="h-7 text-xs border-sky-300 text-sky-800 hover:bg-sky-100 shrink-0 w-fit">
+                <Link to="/travel/trips">View Trip Report →</Link>
+              </Button>
+            </div>
+          )}
 
           {/* BLOCK 1: THE MONTHLY EQUATION STRIP (Numbers strictly add up!) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">

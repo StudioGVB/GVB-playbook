@@ -12,7 +12,9 @@ import { useFinanceAssumptions } from '@/hooks/useFinanceAssumptions';
 import { useFixedExpenses } from '@/hooks/useFixedExpenses';
 import { useWeeklyBoosts } from '@/hooks/useWeeklyBoosts';
 import { useWeekTypes } from '@/hooks/useWeekTypes';
+import { useFinanceTrips } from '@/hooks/useFinanceTrips';
 import { computePolicySnapshot } from '@/lib/policyEngine';
+import { getActiveTripOnDate } from '@/lib/tripEngine';
 import { checkAndTriggerDaily8pmNotification, checkAndTriggerDaily955pmNotification } from '@/lib/daily8pmNotification';
 
 const mainNavItems = [
@@ -54,15 +56,17 @@ export default function Layout() {
   const { monthlyTotalInternal: fixedExpensesMonthly, monthlyTotal: fixedExpensesMonthlyAll } = useFixedExpenses();
   const { totalBoostThisWeek } = useWeeklyBoosts();
   const { weekTypeMap: wtMap } = useWeekTypes();
+  const { trips } = useFinanceTrips();
+  const activeTrip = useMemo(() => getActiveTripOnDate(new Date(), trips), [trips]);
 
   const snapshot = useMemo(() => {
     if (!assumptions) return null;
     return computePolicySnapshot(
       assumptions, finance.accounts, finance.transactions,
       finance.categories, finance.goals, finance.convertToBase,
-      fixedExpensesMonthly, totalBoostThisWeek, wtMap(), [], fixedExpensesMonthlyAll,
+      fixedExpensesMonthly, totalBoostThisWeek, wtMap(), trips, fixedExpensesMonthlyAll,
     );
-  }, [assumptions, finance.accounts, finance.transactions, finance.categories, finance.goals, finance.convertToBase, fixedExpensesMonthly, fixedExpensesMonthlyAll, totalBoostThisWeek, wtMap]);
+  }, [assumptions, finance.accounts, finance.transactions, finance.categories, finance.goals, finance.convertToBase, fixedExpensesMonthly, fixedExpensesMonthlyAll, totalBoostThisWeek, wtMap, trips]);
 
   useEffect(() => {
     if (!finance.transactions.length) return;
@@ -167,26 +171,47 @@ export default function Layout() {
             </div>
 
             {/* Quick action on mobile */}
-            {isFinanceRoute && (
-              <NavLink
-                to="/finance/accounts"
-                className="text-[11px] font-semibold text-primary px-2.5 py-1 rounded-full bg-primary/10 hover:bg-primary/20 transition-colors flex items-center gap-1 shrink-0"
-              >
-                <Wallet className="w-3.5 h-3.5" />
-                <span>Accounts</span>
-              </NavLink>
-            )}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {activeTrip && location.pathname !== '/' && (
+                <NavLink
+                  to="/"
+                  className="text-[11px] font-bold text-sky-700 px-2.5 py-1 rounded-full bg-sky-100 border border-sky-200 hover:bg-sky-200 transition-colors flex items-center gap-1 shrink-0 max-w-[130px]"
+                >
+                  <Plane className="w-3 h-3 shrink-0 text-sky-600" />
+                  <span className="truncate">{activeTrip.name}</span>
+                </NavLink>
+              )}
+              {isFinanceRoute && !activeTrip && (
+                <NavLink
+                  to="/finance/accounts"
+                  className="text-[11px] font-semibold text-primary px-2.5 py-1 rounded-full bg-primary/10 hover:bg-primary/20 transition-colors flex items-center gap-1 shrink-0"
+                >
+                  <Wallet className="w-3.5 h-3.5" />
+                  <span>Accounts</span>
+                </NavLink>
+              )}
+            </div>
           </div>
 
           {/* Sub-nav Pill Strip on Mobile for Finance Pages */}
           {isFinanceRoute && (
             <div className="flex items-center gap-1.5 px-3 py-1.5 overflow-x-auto touch-scroll border-t border-border/50 bg-slate-50/70 dark:bg-slate-900/70">
+              {activeTrip && (
+                <NavLink
+                  to="/"
+                  className="px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap transition-all shrink-0 active:scale-95 bg-sky-500 text-white shadow-xs flex items-center gap-1"
+                >
+                  <Plane className="w-3 h-3" />
+                  <span>{activeTrip.name}</span>
+                </NavLink>
+              )}
               {[
                 { to: '/finance/budget', label: 'Weekly' },
                 { to: '/finance/monthly', label: 'Monthly' },
                 { to: '/finance/yearly', label: '12-Mo Outlook' },
                 { to: '/finance/income', label: 'Income' },
                 { to: '/finance/pools', label: 'Pots' },
+                { to: '/travel/trips', label: 'Trips' },
                 { to: '/finance/transactions', label: 'Transactions' },
                 { to: '/finance/accounts', label: 'Settings' },
               ].map(({ to, label }) => {

@@ -15,6 +15,7 @@ import { useWeeklyBoosts } from '@/hooks/useWeeklyBoosts';
 import { useWeekTypes } from '@/hooks/useWeekTypes';
 import { useFinanceTrips } from '@/hooks/useFinanceTrips';
 import { computePolicySnapshot, computeWeekVariableSpend, isInternalTransferTx } from '@/lib/policyEngine';
+import { isTxInAnyTripSpend } from '@/lib/tripEngine';
 import { parseCoverMeta } from '@/lib/overspendCover';
 import { deduplicateTransactions } from '@/lib/deduplication';
 import { formatCurrency, baseAmt, parseUkDate } from '@/lib/financeUtils';
@@ -226,6 +227,7 @@ export function FinanceDashboard() {
       if (tx.transfer_status === 'confirmed' || tx.transfer_status === 'auto_confirmed') continue;
       if (isInternalTransferTx(tx)) continue;
       if ((tx as any).goal_id || (tx as any).is_travel_spend || (tx as any).trip_id) continue;
+      if (isTxInAnyTripSpend(tx, trips)) continue;
       const d = parseUkDate(tx.posted_at);
       if (d < monthStart || d > monthEnd) continue;
 
@@ -271,7 +273,7 @@ export function FinanceDashboard() {
       fixedSpentMonth: fixed,
       extraFixedBillsMonth: extraFixed,
     };
-  }, [finance.transactions, monthStart, monthEnd, catMap, essentialCatIds, isFixedTx]);
+  }, [finance.transactions, monthStart, monthEnd, catMap, essentialCatIds, isFixedTx, trips]);
 
   if (assumptionsLoading || !snapshot) {
     return (

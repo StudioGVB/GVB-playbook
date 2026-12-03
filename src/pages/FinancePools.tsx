@@ -95,6 +95,7 @@ import { useFixedExpenses } from '@/hooks/useFixedExpenses';
 import { useWeekTypes } from '@/hooks/useWeekTypes';
 import { useFinanceTrips } from '@/hooks/useFinanceTrips';
 import { computePolicySnapshot, computeTripSpent, computeTypicalWeeklyVariableSpend, computeWeekVariableSpend, evaluateMidMonthPotFeasibility, isInternalTransferTx, computeWeeksInMonth, isInAnyTrip } from '@/lib/policyEngine';
+import { computeTripPoolStats } from '@/lib/tripEngine';
 import { deduplicateTransactions } from '@/lib/deduplication';
 import ErrorBoundary from '@/components/ErrorBoundary';
 import { supabase } from '@/integrations/supabase/client';
@@ -155,16 +156,44 @@ export default function FinancePoolsPage() {
 
   const isPageLoading = !allDataReady && finance.goals.length === 0 && !loadingTimedOut;
 
-  // Map goal_id → trip spent (for goals linked to a trip)
+  // Map goal_id → trip pool stats (using unified tripEngine — zero double-deduction, proper currency conversion)
   const goalTripSpent = useMemo(() => {
-    const map = new Map<string, { spent: number; tripName: string }>();
+    const map = new Map<string, {
+      spent: number;             // totalSpent in goal native currency
+      spentBase: number;         // totalSpent in base currency
+      fundedNative: number;      // totalFundedBudget in goal native currency
+      fundedBase: number;        // totalFundedBudget in base currency
+      remainingNative: number;   // poolRemainingClamped in goal native currency
+      remainingBase: number;     // poolRemainingClamped in base currency
+      unsettledSpentBase: number;
+      txCount: number;
+      tripName: string;
+    }>();
     trips.forEach(t => {
       if (!t.goal_id) return;
-      const spent = computeTripSpent(finance.transactions, t.id, t.start_date, t.end_date);
-      map.set(t.goal_id, { spent, tripName: t.name });
+      const goal = finance.goals.find(g => g.id === t.goal_id) || null;
+      const stats = computeTripPoolStats({
+        trip: t,
+        goal,
+        transactions: finance.transactions,
+        allTrips: trips,
+        convertToBase: finance.convertToBase,
+      });
+      const oneInBase = finance.convertToBase(1, goal?.currency || 'GBP') || 1;
+      map.set(t.goal_id, {
+        spent: Math.round((stats.totalSpent / oneInBase) * 100) / 100,
+        spentBase: stats.totalSpent,
+        fundedNative: Math.round((stats.totalFundedBudget / oneInBase) * 100) / 100,
+        fundedBase: stats.totalFundedBudget,
+        remainingNative: Math.round((stats.poolRemainingClamped / oneInBase) * 100) / 100,
+        remainingBase: stats.poolRemainingClamped,
+        unsettledSpentBase: stats.unsettledSpent,
+        txCount: stats.tripTransactions.length,
+        tripName: t.name,
+      });
     });
     return map;
-  }, [trips, finance.transactions]);
+  }, [trips, finance.goals, finance.transactions, finance.convertToBase]);
 
   // Map goal_id → direct pool expenses (assigned via goal_id or matching pool category)
   const goalDirectSpent = useMemo(() => {
@@ -899,22 +928,20 @@ export default function FinancePoolsPage() {
     return [...nonEmergency].sort((a, b) => {
       const aAssigned = a.assigned_amount || 0;
       const aTripInfo = goalTripSpent.get(a.id);
-      const aSpent = aTripInfo?.spent || 0;
       const aDirectSpent = goalDirectSpent.get(a.id)?.spentNative || 0;
-      const aRemaining = Math.max(0, aAssigned - aSpent);
+      const aRemaining = aTripInfo ? aTripInfo.remainingNative : aAssigned;
       const aEffective = a.refill_when_spent
-        ? (aTripInfo ? aRemaining : aAssigned)
-        : (aTripInfo ? aAssigned : aAssigned + aDirectSpent);
+        ? aRemaining
+        : (aTripInfo ? aTripInfo.fundedNative : aAssigned + aDirectSpent);
       const aHit = a.target_amount > 0 && aEffective >= a.target_amount;
 
       const bAssigned = b.assigned_amount || 0;
       const bTripInfo = goalTripSpent.get(b.id);
-      const bSpent = bTripInfo?.spent || 0;
       const bDirectSpent = goalDirectSpent.get(b.id)?.spentNative || 0;
-      const bRemaining = Math.max(0, bAssigned - bSpent);
+      const bRemaining = bTripInfo ? bTripInfo.remainingNative : bAssigned;
       const bEffective = b.refill_when_spent
-        ? (bTripInfo ? bRemaining : bAssigned)
-        : (bTripInfo ? bAssigned : bAssigned + bDirectSpent);
+        ? bRemaining
+        : (bTripInfo ? bTripInfo.fundedNative : bAssigned + bDirectSpent);
       const bHit = b.target_amount > 0 && bEffective >= b.target_amount;
 
       // 1. Completed / Fully funded goals go to the bottom (last)
@@ -2163,19 +2190,19 @@ export default function FinancePoolsPage() {
           const extraSavingsNative = isCoreSavings ? (extraSavingsCash / oneInBase) : 0;
           const rawAssigned = isCoreSavings ? extraSavingsNative : (goal.assigned_amount || 0);
           const tripInfo = goalTripSpent.get(goal.id);
-          const tripSpent = tripInfo?.spent || 0;
+          const tripSpent = tripInfo?.spentBase || 0;
           const directSpentInfo = goalDirectSpent.get(goal.id);
           const directSpentNative = directSpentInfo?.spentNative || 0;
           const directSpentBase = directSpentInfo?.spentBase || 0;
 
           const assigned = rawAssigned;
 
-          const remaining = Math.max(0, assigned - tripSpent);
-          const displayAmount = tripInfo ? remaining : assigned;
+          const remaining = tripInfo ? tripInfo.remainingNative : assigned;
+          const displayAmount = remaining;
           const refillWhenSpent = Boolean(goal.refill_when_spent);
           const effectiveFundedNative = refillWhenSpent
             ? displayAmount
-            : (tripInfo ? assigned : assigned + directSpentNative);
+            : (tripInfo ? tripInfo.fundedNative : assigned + directSpentNative);
           const pct = goal.target_amount > 0 ? Math.min((displayAmount / goal.target_amount) * 100, 100) : 0;
           const isHit = goal.target_amount > 0 && effectiveFundedNative >= goal.target_amount;
           const iconColor = goal.color || '#4558ff';
@@ -2372,8 +2399,14 @@ export default function FinancePoolsPage() {
                     <div className="h-full rounded-full transition-all" style={{ width: `${pct}%`, backgroundColor: goalColor }} />
                   </div>
                   {tripInfo && tripSpent > 0 && (
-                    <p className="text-[11px] text-slate-500 font-medium mt-2">
-                      {formatCurrency(finance.convertToBase(assigned, goal.currency), baseCurrency)} funded − {formatCurrency(finance.convertToBase(tripSpent, goal.currency), baseCurrency)} spent on trip
+                    <p className="text-[11px] text-slate-600 font-medium mt-2">
+                      {formatCurrency(tripInfo.fundedBase, baseCurrency)} funded −{' '}
+                      <span className="text-sky-700 font-semibold">{formatCurrency(tripInfo.spentBase, baseCurrency)} spent</span>{' '}
+                      ({tripInfo.txCount} {tripInfo.txCount === 1 ? 'item' : 'items'}) ={' '}
+                      <span className="font-bold text-slate-900">{formatCurrency(tripInfo.remainingBase, baseCurrency)} left</span>
+                      {tripInfo.unsettledSpentBase > 0.01 && (
+                        <span className="ml-1 text-amber-600 font-semibold">· live</span>
+                      )}
                     </p>
                   )}
                   {!tripInfo && directSpentBase > 0 && (

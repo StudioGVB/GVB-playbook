@@ -24,6 +24,7 @@ import {
   isInternalTransferTx,
 } from './policyEngine';
 import { parseCoverMeta } from './overspendCover';
+import { getActiveTripOnDate } from './tripEngine';
 
 export interface ExtraIncomeSpreadItem {
   txId: string;
@@ -107,12 +108,19 @@ export interface WeekAllowanceFromDaysResult {
   weeklyExtraIncomeBoost: number;   // weeklyVentureBoost + weeklyExtraIncomeDrip
   weeklyTotalFunAllowance: number;  // weeklyBaseFunAllowance + weeklyVentureBoost + weeklyExtraIncomeDrip
   weeklyTotalSpendCap: number;      // weeklyEssentialAllowance + weeklyTotalFunAllowance
+  /** Number of calendar days (0..7) in this Mon-Sun week covered by a trip */
+  tripDaysCount: number;
+  /** Number of normal home days (0..7) in this Mon-Sun week */
+  homeDaysCount: number;
+  /** Living allowance from holiday days that is paused & saved for Savings Stash */
+  holidaySavedLivingAllowance: number;
   segments: WeekMonthSegment[];
   activeExtraIncomeItems: ExtraIncomeSpreadItem[];
   days: Array<{
     date: Date;
     dateKey: string;
     monthKey: string;
+    isTripDay: boolean;
     baseDailyEssential: number;
     baseDailyFun: number;
     extraDailyBoost: number;
@@ -550,6 +558,8 @@ export function computeWeekAllowanceFromDays(params: {
   let weeklyEssentialAllowance = 0;
   let weeklyBaseFunAllowance = 0;
   let weeklyExtraIncomeDrip = 0;
+  let tripDaysCount = 0;
+  let holidaySavedLivingAllowance = 0;
   const days: WeekAllowanceFromDaysResult['days'] = [];
   const segmentMap = new Map<
     string,
@@ -572,6 +582,7 @@ export function computeWeekAllowanceFromDays(params: {
     const curDate = addDays(ws, i);
     const plan = getPlan(curDate);
     const dayOfMonth = getDate(curDate);
+    const isTripDay = getActiveTripOnDate(curDate, trips) !== null;
     const dayEntry = plan.days[dayOfMonth - 1] || {
       date: curDate,
       dateKey: format(curDate, 'yyyy-MM-dd'),
@@ -584,9 +595,14 @@ export function computeWeekAllowanceFromDays(params: {
       totalDailyFun: plan.baseDailyFun,
     };
 
-    weeklyEssentialAllowance += dayEntry.baseDailyEssential;
-    weeklyBaseFunAllowance += dayEntry.baseDailyFun;
-    weeklyExtraIncomeDrip += dayEntry.extraDailyBoost;
+    if (isTripDay) {
+      tripDaysCount += 1;
+      holidaySavedLivingAllowance += dayEntry.totalDailyAllowance;
+    } else {
+      weeklyEssentialAllowance += dayEntry.baseDailyEssential;
+      weeklyBaseFunAllowance += dayEntry.baseDailyFun;
+      weeklyExtraIncomeDrip += dayEntry.extraDailyBoost;
+    }
 
     for (const item of plan.extraIncomeItems) {
       if (dayOfMonth >= item.dayOfMonth) {
@@ -598,33 +614,39 @@ export function computeWeekAllowanceFromDays(params: {
       date: curDate,
       dateKey: dayEntry.dateKey,
       monthKey: plan.monthKey,
-      baseDailyEssential: dayEntry.baseDailyEssential,
-      baseDailyFun: dayEntry.baseDailyFun,
-      extraDailyBoost: dayEntry.extraDailyBoost,
-      totalDailyAllowance: dayEntry.totalDailyAllowance,
+      isTripDay,
+      baseDailyEssential: isTripDay ? 0 : dayEntry.baseDailyEssential,
+      baseDailyFun: isTripDay ? 0 : dayEntry.baseDailyFun,
+      extraDailyBoost: isTripDay ? 0 : dayEntry.extraDailyBoost,
+      totalDailyAllowance: isTripDay ? 0 : dayEntry.totalDailyAllowance,
     });
 
     const existingSeg = segmentMap.get(plan.monthKey);
+    const segBaseCap = isTripDay ? 0 : dayEntry.baseDailyCap;
+    const segExtra = isTripDay ? 0 : dayEntry.extraDailyBoost;
+    const segTotal = isTripDay ? 0 : dayEntry.totalDailyAllowance;
     if (existingSeg) {
       existingSeg.daysCount += 1;
-      existingSeg.baseCapSum += dayEntry.baseDailyCap;
-      existingSeg.extraSum += dayEntry.extraDailyBoost;
-      existingSeg.totalSum += dayEntry.totalDailyAllowance;
+      existingSeg.baseCapSum += segBaseCap;
+      existingSeg.extraSum += segExtra;
+      existingSeg.totalSum += segTotal;
     } else {
       segmentMap.set(plan.monthKey, {
         monthKey: plan.monthKey,
         monthLabel: plan.monthLabel,
         shortMonthLabel: format(curDate, 'MMM'),
         daysCount: 1,
-        baseCapSum: dayEntry.baseDailyCap,
-        extraSum: dayEntry.extraDailyBoost,
-        totalSum: dayEntry.totalDailyAllowance,
+        baseCapSum: segBaseCap,
+        extraSum: segExtra,
+        totalSum: segTotal,
         fixedBillsMonthly: plan.fixedBillsMonthly,
         potSavingsMonthly: plan.potSavingsMonthly,
         gammaMonthlyIncome: plan.gammaMonthlyIncome,
       });
     }
   }
+
+  const homeDaysCount = 7 - tripDaysCount;
 
   // Venture Advisory weekly payments: added directly to the week they land (never stacked across the whole month)
   const weeklyVentureMap = new Map<string, VentureWeeklyDepositItem>();
@@ -636,7 +658,12 @@ export function computeWeekAllowanceFromDays(params: {
     }
   }
   const weeklyVentureItems = Array.from(weeklyVentureMap.values());
-  const weeklyVentureBoost = weeklyVentureItems.reduce((sum, item) => sum + item.amount, 0);
+  const rawWeeklyVentureBoost = weeklyVentureItems.reduce((sum, item) => sum + item.amount, 0);
+  // If all 7 days are holiday days, Venture weekly pay sweeps to Stash along with paused living allowance
+  const weeklyVentureBoost = homeDaysCount > 0 ? rawWeeklyVentureBoost : 0;
+  if (homeDaysCount === 0 && rawWeeklyVentureBoost > 0) {
+    holidaySavedLivingAllowance += rawWeeklyVentureBoost;
+  }
 
   const segments: WeekMonthSegment[] = Array.from(segmentMap.values()).map(seg => ({
     monthKey: seg.monthKey,
@@ -673,6 +700,9 @@ export function computeWeekAllowanceFromDays(params: {
     weeklyExtraIncomeBoost,
     weeklyTotalFunAllowance,
     weeklyTotalSpendCap,
+    tripDaysCount,
+    homeDaysCount,
+    holidaySavedLivingAllowance: Math.round(holidaySavedLivingAllowance * 100) / 100,
     segments,
     activeExtraIncomeItems: Array.from(activeExtraItemsMap.values()),
     days,

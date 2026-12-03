@@ -159,6 +159,7 @@ export function BulkReconcileDialog({ tripId, tripName, tripStart, tripEnd, trig
         posted_at: new Date(r.date + 'T12:00:00').toISOString(),
         currency: baseCurrency,
         trip_id: tripId,
+        is_travel_spend: true,
         raw: { source: 'manual_external', logged_via: 'bulk_reconcile' },
       }));
       const { error } = await supabase.from('finance_transactions').insert(inserts as any);

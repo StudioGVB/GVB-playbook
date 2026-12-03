@@ -7,17 +7,20 @@ import { Badge } from '@/components/ui/badge';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
-import { Search, Check, Sparkles, Loader2, X, ArrowLeftRight, Target, Receipt, Undo2, DollarSign, Briefcase, RefreshCw, Wallet, Plus, Trash2, Scissors, Handshake, MoreHorizontal } from 'lucide-react';
+import { Search, Check, Sparkles, Loader2, X, ArrowLeftRight, Target, Receipt, Undo2, DollarSign, Briefcase, RefreshCw, Wallet, Plus, Trash2, Scissors, Handshake, MoreHorizontal, Plane } from 'lucide-react';
 import { formatCurrency, formatUkDate, parseUkDate, baseAmt } from '@/lib/financeUtils';
 import { deduplicateTransactions } from '@/lib/deduplication';
+import { resolveTripForTransaction, tripTxNetBase } from '@/lib/tripEngine';
 import { format, isToday, isYesterday, startOfWeek, endOfWeek, subWeeks } from 'date-fns';
 import { toast } from 'sonner';
 import type { useFinanceData } from '@/hooks/useFinanceData';
 import type { FixedExpense } from '@/hooks/useFixedExpenses';
+import { useFinanceTrips } from '@/hooks/useFinanceTrips';
 import SplitTransactionDialog from './SplitTransactionDialog';
 import PaybackLinkDialog from './PaybackLinkDialog';
 import BillSelectDialog from './BillSelectDialog';
 import PotSelectDialog from './PotSelectDialog';
+import TripSelectDialog from './TripSelectDialog';
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -29,7 +32,7 @@ import {
 
 type Props = { finance: ReturnType<typeof useFinanceData>; initialAccountFilter?: string; fixedExpenses?: FixedExpense[] };
 
-type TransferFilter = 'all' | 'exclude_transfers' | 'transfers_only' | 'bills_only' | 'suggested_bills' | 'reimbursable_only';
+type TransferFilter = 'all' | 'exclude_transfers' | 'transfers_only' | 'bills_only' | 'suggested_bills' | 'reimbursable_only' | 'trips_only';
 
 const CATEGORY_TYPE_COLORS: Record<string, string> = {
   fixed: 'bg-[hsl(var(--primary)/0.1)] text-[hsl(var(--primary-foreground))]',
@@ -106,6 +109,7 @@ function getRowAccent(tx: any, cat: any): string {
 
 export default function FinanceTransactions({ finance, initialAccountFilter, fixedExpenses = [] }: Props) {
   const { transactions: rawTransactions, categories, accounts, goals, updateTransaction, addManualTransaction, deleteTransaction, categorizeTransactions, matchTransfers, addCategory } = finance;
+  const { trips } = useFinanceTrips();
   const transactions = useMemo(() => deduplicateTransactions(rawTransactions).cleaned, [rawTransactions]);
 
   // Precompute keyword list per fixed expense for "suggested bill" hint
@@ -278,6 +282,7 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
   const reimbursableTxs = transactions.filter(tx => tx.is_reimbursable && tx.reimbursement_status !== 'reimbursed');
   const reimbursableCount = reimbursableTxs.length;
   const reimbursableTotal = reimbursableTxs.reduce((sum, tx) => sum + Math.abs(baseAmt(tx)), 0);
+  const tripTxsCount = useMemo(() => transactions.filter(tx => Boolean(resolveTripForTransaction(tx, trips))).length, [transactions, trips]);
 
   const filtered = transactions.filter(tx => {
     if (filterAccount !== 'all' && tx.account_id !== filterAccount) return false;
@@ -288,6 +293,7 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
     if (transferFilter === 'bills_only' && !(tx.is_fixed || (tx as any).fixed_expense_id)) return false;
     if (transferFilter === 'suggested_bills' && !suggestBillFor(tx)) return false;
     if (transferFilter === 'reimbursable_only' && (!tx.is_reimbursable || tx.reimbursement_status === 'reimbursed')) return false;
+    if (transferFilter === 'trips_only' && !resolveTripForTransaction(tx, trips)) return false;
     return true;
   });
 
@@ -535,6 +541,55 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
 
   const [potDialogOpen, setPotDialogOpen] = useState(false);
   const [txForPotDialog, setTxForPotDialog] = useState<any | null>(null);
+
+  const [tripDialogOpen, setTripDialogOpen] = useState(false);
+  const [txForTripDialog, setTxForTripDialog] = useState<any | null>(null);
+
+  const handleTripAssign = useCallback(async (tx: any, tripId: string | null, excludeFromTrip = false) => {
+    const nextRaw = { ...((tx.raw as any) || {}) };
+
+    if (tripId) {
+      delete nextRaw.exclude_from_trip;
+      const targetTrip = trips.find(t => t.id === tripId);
+      await updateTransaction(tx.id, {
+        trip_id: tripId,
+        is_travel_spend: true,
+        raw: nextRaw,
+      } as any);
+      toast.success(`Assigned to holiday: ${targetTrip?.name || 'Trip'}`);
+      return;
+    }
+
+    // Removing from trip (or explicitly excluding from date auto-matching)
+    const prevTrip = resolveTripForTransaction(tx, trips);
+    const prevGoalId = (tx as any).goal_id as string | null | undefined;
+    const wasSettledToTripGoal = Boolean(prevTrip?.goal_id && prevGoalId === prevTrip.goal_id);
+    if (wasSettledToTripGoal && prevTrip?.goal_id) {
+      const linkedGoal = goals.find(g => g.id === prevTrip.goal_id);
+      if (linkedGoal) {
+        const netBase = tripTxNetBase(tx);
+        const oneInBase = finance.convertToBase(1, linkedGoal.currency || baseCurrency) || 1;
+        const refundNative = Math.round((netBase / oneInBase) * 100) / 100;
+        await finance.updateGoal(linkedGoal.id, {
+          assigned_amount: Math.max(0, Math.round(((linkedGoal.assigned_amount || 0) + refundNative) * 100) / 100),
+        } as any);
+      }
+    }
+
+    if (excludeFromTrip) {
+      nextRaw.exclude_from_trip = true;
+    } else {
+      delete nextRaw.exclude_from_trip;
+    }
+
+    await updateTransaction(tx.id, {
+      trip_id: null,
+      is_travel_spend: false,
+      ...(wasSettledToTripGoal ? { goal_id: null } : {}),
+      raw: nextRaw,
+    } as any);
+    toast.success(excludeFromTrip ? 'Excluded from holiday (counts in normal budget)' : 'Removed trip tag');
+  }, [trips, goals, finance, updateTransaction, baseCurrency]);
 
   const handleConfirmSplit = useCallback(async (
     parentTx: any,
@@ -1134,6 +1189,7 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
           { key: 'transfers_only' as const, label: `Transfers (${transferCount})` },
           { key: 'bills_only' as const, label: `Bills (${billsCount})` },
           { key: 'suggested_bills' as const, label: `Suggested Bills (${suggestedCount})` },
+          { key: 'trips_only' as const, label: `✈️ Trips (${tripTxsCount})` },
           { key: 'reimbursable_only' as const, label: `💼 Work Claims (${reimbursableCount})` },
         ]).map(({ key, label }) => (
           <button
@@ -1228,6 +1284,7 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
                   const isIncomeTransaction = tx.amount > 0 && !isTransfer && !isConfirmedTransfer && !(tx as any).is_refund;
 
                   const assignedGoal = (tx as any).goal_id ? goals.find(g => g.id === (tx as any).goal_id) : null;
+                  const assignedTrip = resolveTripForTransaction(tx, trips);
                   const assignedFixedExpense = (tx as any).fixed_expense_id ? fixedExpenses.find(e => e.id === (tx as any).fixed_expense_id) : null;
                   const suggestedBill = assignedFixedExpense ? null : suggestBillFor(tx);
 
@@ -1277,7 +1334,20 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
                         <div className="flex items-center gap-2 flex-wrap">
                           <p className="text-sm font-display font-bold text-slate-900 truncate">{tx.description}</p>
                           {getTransferBadge()}
-                          {assignedGoal && (
+                          {assignedTrip && (
+                            <Badge
+                              variant="secondary"
+                              onClick={() => {
+                                setTxForTripDialog(tx);
+                                setTripDialogOpen(true);
+                              }}
+                              className="text-[9px] px-1.5 py-0 shrink-0 bg-sky-100 text-sky-700 hover:bg-sky-200 border border-sky-200 cursor-pointer transition-colors"
+                              title={`Holiday: ${assignedTrip.name} — tap to change or exclude`}
+                            >
+                              <Plane className="w-2.5 h-2.5 mr-0.5" />{assignedTrip.name}
+                            </Badge>
+                          )}
+                          {assignedGoal && (!assignedTrip || assignedTrip.goal_id !== assignedGoal.id) && (
                             <Badge
                               variant="secondary"
                               onClick={() => {
@@ -1668,6 +1738,26 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
                             </Popover>
                           )}
 
+                          {/* Holiday / Trip assignment */}
+                          {tx.amount < 0 && trips.length > 0 && (
+                            <button
+                              onClick={() => {
+                                setTxForTripDialog(tx);
+                                setTripDialogOpen(true);
+                              }}
+                              className={`p-1 rounded shrink-0 transition-colors ${
+                                assignedTrip ? 'text-sky-600' : 'text-slate-300 hover:text-slate-600'
+                              }`}
+                              title={
+                                assignedTrip
+                                  ? `Holiday: ${assignedTrip.name} (click to change or exclude)`
+                                  : 'Assign to holiday / trip'
+                              }
+                            >
+                              <Plane className="w-4 h-4" />
+                            </button>
+                          )}
+
                           {/* Work Travel Reimbursement flag & manage popover */}
                           {!tx.is_reimbursable ? (
                             <button
@@ -1884,6 +1974,22 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
                                 </DropdownMenuItem>
                               )}
 
+                              {/* Holiday / Trip assignment */}
+                              {tx.amount < 0 && trips.length > 0 && (
+                                <DropdownMenuItem
+                                  onClick={() => {
+                                    setTxForTripDialog(tx);
+                                    setTripDialogOpen(true);
+                                  }}
+                                  className="flex items-center gap-2 text-xs py-2 cursor-pointer font-medium"
+                                >
+                                  <Plane className="w-4 h-4 text-sky-600" />
+                                  <span className="truncate">
+                                    {assignedTrip ? `Holiday: ${assignedTrip.name}` : 'Assign to Holiday / Trip'}
+                                  </span>
+                                </DropdownMenuItem>
+                              )}
+
                               {/* Work Travel Claim */}
                               <DropdownMenuItem
                                 onClick={() => {
@@ -2038,6 +2144,16 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
           setTxToSplit(tx);
           setSplitDialogOpen(true);
         }}
+      />
+
+      {/* Holiday / Trip Assignment Dialog (Mobile & Desktop) */}
+      <TripSelectDialog
+        open={tripDialogOpen}
+        onOpenChange={setTripDialogOpen}
+        transaction={txForTripDialog}
+        trips={trips}
+        baseCurrency={baseCurrency}
+        onAssignTrip={handleTripAssign}
       />
     </div>
   );

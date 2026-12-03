@@ -12,27 +12,26 @@ import {
   computeWeekAllowanceFromDays,
   type WeekAllowanceFromDaysResult,
 } from './dailyAllowanceEngine';
+import {
+  parseLocalDateOnly,
+  getActiveTripOnDate,
+  isTxExcludedFromTrip,
+  isTxInAnyTripSpend,
+  computeTripPoolStats,
+  tripTxNetBase,
+} from './tripEngine';
 
 
 // ---- Trip helpers ----
 
 /** Returns the trip whose window contains the given date (first match), or null */
 export function getActiveTripOn(date: Date, trips: FinanceTrip[]): FinanceTrip | null {
-  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  for (const t of trips) {
-    if (!t.start_date || !t.end_date) continue;
-    const s = new Date(t.start_date);
-    const e = new Date(t.end_date);
-    const ss = new Date(s.getFullYear(), s.getMonth(), s.getDate());
-    const ee = new Date(e.getFullYear(), e.getMonth(), e.getDate());
-    if (d >= ss && d <= ee) return t;
-  }
-  return null;
+  return getActiveTripOnDate(date, trips);
 }
 
 /** Returns true if today falls inside ANY trip window */
 export function isInAnyTrip(date: Date, trips: FinanceTrip[]): boolean {
-  return getActiveTripOn(date, trips) !== null;
+  return getActiveTripOnDate(date, trips) !== null;
 }
 
 /** Returns the trip that overlaps ANY day in the week starting at weekStart, or null */
@@ -43,10 +42,9 @@ export function getTripInWeek(weekStart: Date, trips: FinanceTrip[]): FinanceTri
   we.setHours(23, 59, 59, 999);
 
   for (const t of trips) {
-    if (!t.start_date || !t.end_date) continue;
-    const s = new Date(t.start_date);
-    const e = new Date(t.end_date);
-    const ss = new Date(s.getFullYear(), s.getMonth(), s.getDate());
+    const ss = parseLocalDateOnly(t.start_date);
+    const e = parseLocalDateOnly(t.end_date);
+    if (!ss || !e) continue;
     const ee = new Date(e.getFullYear(), e.getMonth(), e.getDate(), 23, 59, 59, 999);
     if (ss <= we && ee >= ws) return t;
   }
@@ -57,9 +55,9 @@ export function getTripInWeek(weekStart: Date, trips: FinanceTrip[]): FinanceTri
 export function computeRemainingTripWeeks(from: Date, trips: FinanceTrip[]): number {
   let total = 0;
   for (const t of trips) {
-    if (!t.start_date || !t.end_date) continue;
-    const s = new Date(t.start_date);
-    const e = new Date(t.end_date);
+    const s = parseLocalDateOnly(t.start_date);
+    const e = parseLocalDateOnly(t.end_date);
+    if (!s || !e) continue;
     if (e < from) continue;
     const startCount = s > from ? s : from;
     const ms = e.getTime() - startCount.getTime();
@@ -68,62 +66,82 @@ export function computeRemainingTripWeeks(from: Date, trips: FinanceTrip[]): num
   return total;
 }
 
-/** Sum of pool reserved (linked goal assigned_amount minus spent so far) for all not-yet-finished trips */
+/** Sum of pool reserved (linked goal remaining balance) for all not-yet-finished trips */
 export function computeTotalTripPoolReserved(
   trips: FinanceTrip[],
   goals: FinanceGoal[],
   transactions: FinanceTransaction[],
   now: Date,
+  convertToBase: (amount: number, currency: string) => number = (a) => a,
 ): number {
   let total = 0;
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   for (const t of trips) {
-    if (!t.end_date) continue;
-    const end = new Date(t.end_date);
-    if (end < now) continue; // past trip — no reservation needed
-    const goal = t.goal_id ? goals.find(g => g.id === t.goal_id) : null;
-    const pool = goal?.assigned_amount || 0;
-    const spent = computeTripSpent(transactions, t.id, t.start_date, t.end_date);
-    total += Math.max(0, pool - spent);
+    const end = parseLocalDateOnly(t.end_date);
+    if (!end || end < today) continue; // past trip — no reservation needed
+    const goal = t.goal_id ? goals.find(g => g.id === t.goal_id) || null : null;
+    const stats = computeTripPoolStats({
+      trip: t,
+      goal,
+      transactions,
+      allTrips: trips,
+      convertToBase,
+      now,
+    });
+    total += stats.poolRemainingClamped;
   }
   return total;
 }
 
+/**
+ * Computes net spending for a trip in base currency.
+ * Fixed: No longer rejects transactions with Postgres default `is_travel_spend === false`!
+ * Uses explicit `raw.exclude_from_trip === true` for opt-out, deduplicates transactions,
+ * excludes fixed bills / transfers / work claims, and nets friend paybacks / refunds.
+ */
 export function computeTripSpent(
   transactions: FinanceTransaction[],
   tripId: string,
   tripStart?: string | Date | null,
   tripEnd?: string | Date | null,
+  linkedGoalId?: string | null,
 ): number {
-  let total = 0;
-  const s = tripStart ? parseUkDate(tripStart) : null;
-  const e = tripEnd ? parseUkDate(tripEnd) : null;
-  if (s) s.setHours(0, 0, 0, 0);
+  const { cleaned } = deduplicateTransactions(transactions);
+  const s = parseLocalDateOnly(tripStart);
+  const e = parseLocalDateOnly(tripEnd);
   if (e) e.setHours(23, 59, 59, 999);
 
-  for (const tx of transactions) {
-    if (tx.is_transfer || tx.is_reimbursable || tx.is_fixed) continue;
-    if (tx.amount >= 0) continue;
-    
-    // Explicitly excluded from travel spend by user
-    if ((tx as any).is_travel_spend === false) continue;
+  let total = 0;
+  for (const tx of cleaned) {
+    if (tx.is_transfer || tx.is_reimbursable || tx.is_fixed || (tx as any).fixed_expense_id) continue;
+    if (tx.transfer_status === 'confirmed' || tx.transfer_status === 'auto_confirmed') continue;
+    if (isInternalTransferTx(tx)) continue;
+    if (isTxExcludedFromTrip(tx)) continue;
 
-    const txTripId = (tx as any).trip_id;
+    const isRefundCredit = tx.amount > 0 && Boolean((tx as any).is_refund);
+    if (tx.amount >= 0 && !isRefundCredit) continue;
+
+    const txTripId = (tx as any).trip_id as string | null | undefined;
+    const txGoalId = (tx as any).goal_id as string | null | undefined;
+
+    if (txTripId && txTripId !== tripId) continue;
+
     const isExplicitForThisTrip = txTripId === tripId;
-    const isExplicitForAnotherTrip = Boolean(txTripId && txTripId !== tripId);
-
-    if (isExplicitForAnotherTrip) continue;
+    const isLinkedGoalMatch = Boolean(linkedGoalId && txGoalId === linkedGoalId);
+    // If assigned to a DIFFERENT non-trip pot, skip date-window auto-capture
+    if (!isExplicitForThisTrip && txGoalId && !isLinkedGoalMatch) continue;
 
     let isDateMatch = false;
-    if (!txTripId && s && e) {
+    if (!txTripId && !txGoalId && s && e) {
       const d = parseUkDate(tx.posted_at);
       isDateMatch = d >= s && d <= e;
     }
 
-    if (isExplicitForThisTrip || isDateMatch) {
-      total += Math.abs(baseAmt(tx));
+    if (isExplicitForThisTrip || isLinkedGoalMatch || isDateMatch) {
+      total += tripTxNetBase(tx);
     }
   }
-  return total;
+  return Math.round(total * 100) / 100;
 }
 
 // ---- Core Policy Calculations ----
@@ -525,6 +543,7 @@ export function computeEssentialVariableMonthly(
       if (tx.is_transfer || tx.is_reimbursable) continue;
       if (tx.transfer_status === 'confirmed' || tx.transfer_status === 'auto_confirmed' || isInternalTransferTx(tx)) continue;
       if ((tx as any).goal_id || (tx as any).is_travel_spend || (tx as any).trip_id) continue;
+      if (isTxInAnyTripSpend(tx, trips)) continue;
       if (!tx.category_id || !essentialCatIds.has(tx.category_id)) continue;
       const cat = catMap.get(tx.category_id);
       if (cat?.exclude_from_reports || cat?.type === 'income' || cat?.type === 'transfer') continue;
@@ -533,7 +552,6 @@ export function computeEssentialVariableMonthly(
       if (isFixedBill && overageAmt <= 0) continue;
       const d = parseUkDate(tx.posted_at);
       if (isExcludedSpendDate(d)) continue;
-      if (isInAnyTrip(d, trips)) continue; // Auto-exclude transactions on trip dates
       if (d >= ws && d < we) {
         if ((tx as any).is_refund && tx.amount > 0) {
           weekTotal -= Math.abs(baseAmt(tx));
@@ -708,20 +726,34 @@ export function computePolicySnapshot(
   // ===== Travel mode (multi-trip union) =====
   const activeTrip = getActiveTripOn(now, trips);
   const isTravelWeek = activeTrip !== null;
+  const todayLocal = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const upcomingTrips = trips
-    .filter(t => t.start_date && t.end_date && new Date(t.end_date) >= now)
+    .filter(t => {
+      const end = parseLocalDateOnly(t.end_date);
+      return Boolean(t.start_date && end && end >= todayLocal);
+    })
     .sort((a, b) => (a.start_date || '').localeCompare(b.start_date || ''));
 
-  // Active-trip pool numbers (for legacy fields)
-  const activeGoal = activeTrip?.goal_id ? goals.find(g => g.id === activeTrip.goal_id) : null;
-  const travelPoolAmount = activeGoal?.assigned_amount || 0;
-  const travelPoolSpent = activeTrip ? computeTripSpent(transactions, activeTrip.id, activeTrip.start_date, activeTrip.end_date) : 0;
-  const travelPoolRemaining = Math.max(0, travelPoolAmount - travelPoolSpent);
-  const travelStartDate = activeTrip?.start_date ? new Date(activeTrip.start_date) : null;
-  const travelEndDate = activeTrip?.end_date ? new Date(activeTrip.end_date) : null;
+  // Active-trip pool numbers via unified tripEngine (proper currency conversion, zero double-deduction)
+  const activeGoal = activeTrip?.goal_id ? goals.find(g => g.id === activeTrip.goal_id) || null : null;
+  const activeTripStats = activeTrip
+    ? computeTripPoolStats({
+        trip: activeTrip,
+        goal: activeGoal,
+        transactions,
+        allTrips: trips,
+        convertToBase,
+        now,
+      })
+    : null;
+  const travelPoolAmount = activeTripStats?.totalFundedBudget || 0;
+  const travelPoolSpent = activeTripStats?.totalSpent || 0;
+  const travelPoolRemaining = activeTripStats?.poolRemainingClamped || 0;
+  const travelStartDate = parseLocalDateOnly(activeTrip?.start_date);
+  const travelEndDate = parseLocalDateOnly(activeTrip?.end_date);
 
-  if (isTravelWeek) {
-    // While traveling: no essentials/fun budget, only fixed bills run
+  if (isTravelWeek && weekAllowancePlan.homeDaysCount === 0) {
+    // Full 7-day holiday week: no home essentials/fun budget, only fixed bills run
     weeklyEssentialBudget = 0;
     baseWeeklyFun = 0;
     weeklyFunBudget = 0;
@@ -1341,7 +1373,7 @@ export function computeWeekVariableSpend(
   for (const tx of dedupedTxs) {
     const d = parseUkDate(tx.posted_at);
     if (d < ws || d > we) continue;
-    if (isInAnyTrip(d, trips)) continue;
+    if (isTxInAnyTripSpend(tx, trips)) continue;
 
     const rawTxText = `${tx.description || ''} ${tx.merchant || ''} ${JSON.stringify((tx as any).raw || '')}`.toLowerCase().trim();
     const amt = Math.abs(baseAmt(tx));
@@ -1509,12 +1541,12 @@ function computeRollingWeeklySpend(
       if (isInternalTransferTx(tx)) continue;
       if ((tx as any).goal_id) continue;
       if ((tx as any).is_travel_spend || (tx as any).trip_id) continue;
+      if (isTxInAnyTripSpend(tx, trips)) continue;
       const cat = categories.find(c => c.id === tx.category_id);
       if (cat?.exclude_from_reports) continue;
       if (cat?.type === 'transfer' || cat?.type === 'income') continue;
       const d = parseUkDate(tx.posted_at);
       if (isExcludedSpendDate(d)) continue;
-      if (isInAnyTrip(d, trips)) continue;
       if (d >= ws && d < we) {
         weekTotal += Math.abs(baseAmt(tx));
       }

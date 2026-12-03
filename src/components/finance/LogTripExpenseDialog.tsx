@@ -45,9 +45,10 @@ export function LogTripExpenseDialog({ tripId, tripName, categories, trigger }: 
         description: description.trim() || `Trip expense — ${tripName}`,
         posted_at: date.toISOString(),
         trip_id: tripId,
+        is_travel_spend: true,
         category_id: categoryId === '__none__' ? null : categoryId,
         raw: { source: 'manual_external', logged_via: 'trip_expense_dialog' },
-      });
+      } as any);
       toast.success('Trip expense logged');
       reset();
       setOpen(false);

@@ -3,6 +3,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { formatCurrency, baseAmt } from '@/lib/financeUtils';
+import { resolveTripForTransaction } from '@/lib/tripEngine';
 import type { FinanceGoal, FinanceTransaction, FinanceAccount } from '@/hooks/useFinanceData';
 import type { FinanceTrip } from '@/hooks/useFinanceTrips';
 import type { WeeklyBoost } from '@/hooks/useWeeklyBoosts';
@@ -156,10 +157,10 @@ export default function MonthlyPotLedger({
       // 1. Linked Trip transactions (if any)
       const linkedTrip = trips.find(t => t.goal_id === g.id);
 
-      // 2. Direct goal transactions + intelligent description matching
+      // 2. Direct goal transactions + linked trip transactions (explicit or auto-matched by date window)
       const goalTxs = transactions.filter(t => {
         if ((t as any).goal_id === g.id) return true;
-        if (linkedTrip && ((t as any).trip_id === linkedTrip.id)) return true;
+        if (linkedTrip && resolveTripForTransaction(t, trips)?.id === linkedTrip.id) return true;
 
         const raw = `${t.merchant || ''} ${t.description || ''} ${(t as any).raw?.message || ''}`.toLowerCase();
         if (isEmergency) {
