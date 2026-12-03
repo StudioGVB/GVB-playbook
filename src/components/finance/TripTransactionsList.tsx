@@ -27,6 +27,7 @@ import type { FinanceTransaction, FinanceCategory, FinanceGoal } from '@/hooks/u
 import type { FinanceTrip } from '@/hooks/useFinanceTrips';
 import { useFinanceData } from '@/hooks/useFinanceData';
 import { formatCurrency, baseAmt, parseUkDate, formatUkDate } from '@/lib/financeUtils';
+import { getForeignCurrencyDisplay } from '@/lib/fxRates';
 import { deduplicateTransactions } from '@/lib/deduplication';
 import {
   parseLocalDateOnly,
@@ -250,8 +251,7 @@ export function TripTransactionsList({
                     const isSettled = Boolean(trip.goal_id && (tx as any).goal_id === trip.goal_id);
                     const isExplicitTag = (tx as any).trip_id === trip.id;
                     const amtBase = Math.abs(baseAmt(tx));
-                    const cur = tx.currency || baseCurrency;
-                    const showNative = cur && cur !== baseCurrency;
+                    const foreignDisplay = getForeignCurrencyDisplay(tx, baseCurrency);
 
                     return (
                       <div
@@ -307,9 +307,9 @@ export function TripTransactionsList({
                             >
                               {isRefund ? `+${fmt(amtBase)}` : fmt(amtBase)}
                             </p>
-                            {showNative && (
+                            {foreignDisplay && (
                               <p className="text-[10px] text-slate-400 tabular-nums leading-tight mt-0.5">
-                                {formatCurrency(Math.abs(tx.amount), cur)} {cur}
+                                {formatCurrency(foreignDisplay.amount, foreignDisplay.currency)} {foreignDisplay.currency}
                               </p>
                             )}
                           </div>

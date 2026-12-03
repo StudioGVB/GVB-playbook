@@ -8,6 +8,7 @@ import {
   startOfMonth,
 } from 'date-fns';
 import { baseAmt } from '@/lib/financeUtils';
+import { isGoalArchived } from '@/lib/goalArchive';
 import type { FinanceGoal, FinanceTransaction, FinanceCategory } from '@/hooks/useFinanceData';
 
 export type GoalPacingMode = 'fixed' | 'dynamic';
@@ -168,7 +169,10 @@ export function computeSpentByGoalBase(
     const matchedGoalId = directGoalId || (tx.category_id ? goalByCatId.get(tx.category_id) : undefined);
     if (!matchedGoalId) continue;
 
-    const amt = convertToBase
+    const hasBaseAmt = typeof (tx as any).base_amount === 'number' && !Number.isNaN((tx as any).base_amount);
+    const amt = hasBaseAmt
+      ? Math.abs((tx as any).base_amount)
+      : convertToBase
       ? Math.abs(convertToBase(Number(tx.amount) || 0, tx.currency || 'GBP'))
       : Math.abs(baseAmt(tx));
     totalMap.set(matchedGoalId, (totalMap.get(matchedGoalId) || 0) + amt);
@@ -202,7 +206,7 @@ export function computeMonthlyPotSchedule(params: {
   const currentMonthStart = startOfMonth(today);
 
   const spentByGoalTotal = computeSpentByGoalBase(goals, transactions, categories, convertToBase);
-  const eligibleGoals = goals.filter(g => !isProtectedSystemPot(g));
+  const eligibleGoals = goals.filter(g => !isProtectedSystemPot(g) && !isGoalArchived(g));
 
   // Detect any months that have ALREADY been pre-allocated by a Gamma paycheck (persisted in tx.raw.paycheck_allocation_breakdown
   // or localStorage). For example, when the Dec 2026 paycheck lands on Nov 28th and auto-allocates £846.64 into the 7 pots,

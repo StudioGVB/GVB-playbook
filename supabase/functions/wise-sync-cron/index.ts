@@ -324,7 +324,7 @@ serve(async (req) => {
             isDebit = false
           }
 
-          const rawAmount = isCredit && !isDebit ? numVal : -numVal
+          let rawAmount = isCredit && !isDebit ? numVal : -numVal
 
           let currency = (item.amount?.currency || item.sourceCurrency || sourceCurrency || item.currency || '').toUpperCase()
           if (!currency && typeof item.primaryAmount === 'string') {
@@ -336,6 +336,23 @@ serve(async (req) => {
             if (match) currency = match[1]
           }
           if (!currency) currency = 'GBP'
+
+          let foreignCurrency: string | null = null
+          let foreignAmount: number | null = null
+          if (currency !== 'GBP' && typeof item.secondaryAmount === 'string' && !forcedDbAccountId) {
+            const secClean = cleanText(item.secondaryAmount).replace(/,/g, '')
+            const secNumMatch = secClean.match(/([0-9.]+)/)
+            const secCurMatch = secClean.match(/([A-Z]{3})/)
+            if (secNumMatch && secCurMatch && secCurMatch[1] === 'GBP') {
+              const secVal = Math.abs(parseFloat(secNumMatch[1]) || 0)
+              if (secVal > 0) {
+                foreignCurrency = currency
+                foreignAmount = rawAmount
+                currency = 'GBP'
+                rawAmount = isCredit && !isDebit ? secVal : -secVal
+              }
+            }
+          }
 
           const dbAccountId = forcedDbAccountId || extToDbId[String(item.balanceId || item.account_id)] || currencyToDbId[currency] || defaultDbAccountId
           if (!dbAccountId) continue
@@ -386,6 +403,12 @@ serve(async (req) => {
             raw: {
               reference: item.reference || null,
               detailsType: item.details?.type || item.type || null,
+              ...(foreignCurrency && foreignAmount !== null
+                ? {
+                    foreign_currency: foreignCurrency,
+                    foreign_amount: foreignAmount,
+                  }
+                : {}),
             },
           })
         }

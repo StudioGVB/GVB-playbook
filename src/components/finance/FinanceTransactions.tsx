@@ -7,11 +7,13 @@ import { Badge } from '@/components/ui/badge';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
-import { Search, Check, Sparkles, Loader2, X, ArrowLeftRight, Target, Receipt, Undo2, DollarSign, Briefcase, RefreshCw, Wallet, Plus, Trash2, Scissors, Handshake, MoreHorizontal, Plane } from 'lucide-react';
-import { formatCurrency, formatUkDate, parseUkDate, baseAmt } from '@/lib/financeUtils';
+import { Search, Check, Sparkles, Loader2, X, ArrowLeftRight, Target, Receipt, Undo2, DollarSign, Briefcase, RefreshCw, Wallet, Plus, Trash2, Scissors, Handshake, MoreHorizontal, Plane, Calendar } from 'lucide-react';
+import { formatCurrency, formatUkDate, parseUkDate, baseAmt, getBudgetMonthOverride, formatBudgetMonthLabel } from '@/lib/financeUtils';
+import { getForeignCurrencyDisplay } from '@/lib/fxRates';
 import { deduplicateTransactions } from '@/lib/deduplication';
 import { resolveTripForTransaction, tripTxNetBase } from '@/lib/tripEngine';
-import { format, isToday, isYesterday, startOfWeek, endOfWeek, subWeeks } from 'date-fns';
+import { isGoalArchived } from '@/lib/goalArchive';
+import { format, isToday, isYesterday, startOfWeek, endOfWeek, subWeeks, addMonths, subMonths } from 'date-fns';
 import { toast } from 'sonner';
 import type { useFinanceData } from '@/hooks/useFinanceData';
 import type { FixedExpense } from '@/hooks/useFixedExpenses';
@@ -521,6 +523,28 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
       toast('Removed bill assignment');
     }
   }, [updateTransaction, fixedExpenses]);
+
+  const handleBudgetMonthAssign = useCallback(async (tx: any, targetMonthKey: string | null) => {
+    let existingRaw: Record<string, any> = {};
+    if (typeof tx.raw === 'object' && tx.raw !== null) {
+      existingRaw = { ...tx.raw };
+    } else if (typeof tx.raw === 'string') {
+      try { existingRaw = JSON.parse(tx.raw); } catch {}
+    }
+
+    const postedDate = parseUkDate(tx.posted_at);
+    const postedMonthKey = format(postedDate, 'yyyy-MM');
+
+    if (!targetMonthKey || targetMonthKey === postedMonthKey) {
+      delete existingRaw.budget_month;
+      await updateTransaction(tx.id, { raw: existingRaw } as any);
+      toast.success(`📅 Reset to posted month (${formatBudgetMonthLabel(postedMonthKey)})`);
+    } else {
+      existingRaw.budget_month = targetMonthKey;
+      await updateTransaction(tx.id, { raw: existingRaw } as any);
+      toast.success(`📅 Now counts in ${formatBudgetMonthLabel(targetMonthKey)} (removed from ${formatBudgetMonthLabel(postedMonthKey)})`);
+    }
+  }, [updateTransaction]);
 
   const handleIncomeSourceAssign = useCallback((txId: string, sourceCategoryId: string | null) => {
     updateTransaction(txId, { category_id: sourceCategoryId || genericIncomeCategory?.id || null } as any);
@@ -1373,6 +1397,27 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
                               <Receipt className="w-2.5 h-2.5 mr-0.5" />{assignedFixedExpense.name}
                             </Badge>
                           )}
+                          {(() => {
+                            const budgetMonthOverride = getBudgetMonthOverride(tx);
+                            if (!budgetMonthOverride) return null;
+                            return (
+                              <Badge
+                                variant="secondary"
+                                onClick={() => {
+                                  if (tx.amount < 0 && fixedExpenses.length > 0) {
+                                    setTxForBillDialog(tx);
+                                    setBillDialogOpen(true);
+                                  } else {
+                                    handleBudgetMonthAssign(tx, null);
+                                  }
+                                }}
+                                className="text-[9px] px-1.5 py-0 shrink-0 bg-indigo-100 text-indigo-700 hover:bg-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 border border-indigo-200 cursor-pointer transition-colors"
+                                title={`Counted in ${formatBudgetMonthLabel(budgetMonthOverride)} budget instead of posted month — click to change`}
+                              >
+                                <Calendar className="w-2.5 h-2.5 mr-0.5" />Counts in {formatBudgetMonthLabel(budgetMonthOverride)}
+                              </Badge>
+                            );
+                          })()}
                           {/* Split badges */}
                           {Boolean((tx.raw as any)?.split_meta?.is_split_parent) && (
                             <Badge
@@ -1567,13 +1612,14 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
                             </p>
                           )}
                           {(() => {
-                            const cur = (tx.currency || finance.settings?.base_currency || 'GBP').toUpperCase();
                             const base = (finance.settings?.base_currency || 'GBP').toUpperCase();
-                            if (cur && cur !== base) {
-                              const nativeFormatted = formatCurrency(tx.amount, cur);
+                            const foreign = getForeignCurrencyDisplay(tx, base);
+                            if (foreign) {
+                              const signedForeign = tx.amount < 0 ? -foreign.amount : foreign.amount;
+                              const nativeFormatted = formatCurrency(signedForeign, foreign.currency);
                               return (
                                 <p className="text-[10px] text-muted-foreground tabular-nums truncate">
-                                  {isRealIncome && !nativeFormatted.startsWith('+') ? `+${nativeFormatted}` : nativeFormatted} {cur}
+                                  {isRealIncome && !nativeFormatted.startsWith('+') ? `+${nativeFormatted}` : nativeFormatted} {foreign.currency}
                                 </p>
                               );
                             }
@@ -1597,7 +1643,7 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
                               <PopoverContent className="w-48 p-2" align="end" side="top" sideOffset={8}>
                                 <p className="text-[10px] font-medium text-muted-foreground mb-1.5 px-1">Assign to pool</p>
                                 <div className="space-y-0.5 max-h-48 overflow-y-auto">
-                                  {goals.map(g => (
+                                  {goals.filter(g => !isGoalArchived(g)).map(g => (
                                     <button
                                       key={g.id}
                                       onClick={() => handlePoolAssign(tx.id, g.id)}
@@ -1606,9 +1652,27 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
                                       }`}
                                     >
                                       {g.color && <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: g.color }} />}
-                                      {g.name}
+                                      <span className="truncate">{g.name}</span>
                                     </button>
                                   ))}
+                                  {goals.some(g => isGoalArchived(g)) && (
+                                    <>
+                                      <div className="border-t my-1" />
+                                      <p className="text-[9px] font-bold uppercase tracking-wider text-muted-foreground px-2 pt-0.5">Archived</p>
+                                      {goals.filter(g => isGoalArchived(g)).map(g => (
+                                        <button
+                                          key={g.id}
+                                          onClick={() => handlePoolAssign(tx.id, g.id)}
+                                          className={`w-full text-left text-xs px-2 py-1.5 rounded hover:bg-muted/50 transition-colors flex items-center gap-2 text-muted-foreground ${
+                                            (tx as any).goal_id === g.id ? 'bg-muted font-medium text-foreground' : ''
+                                          }`}
+                                        >
+                                          {g.color && <span className="w-2.5 h-2.5 rounded-full shrink-0 opacity-60" style={{ backgroundColor: g.color }} />}
+                                          <span className="truncate">{g.name}</span>
+                                        </button>
+                                      ))}
+                                    </>
+                                  )}
                                 </div>
                                 {(tx as any).goal_id && (
                                   <>
@@ -1707,7 +1771,7 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
                                   <Receipt className="w-4 h-4" />
                                 </button>
                               </PopoverTrigger>
-                              <PopoverContent className="w-44 p-2" align="end" side="top" sideOffset={8}>
+                              <PopoverContent className="w-56 p-2" align="end" side="top" sideOffset={8}>
                                 <p className="text-[10px] font-medium text-muted-foreground mb-1.5 px-1">Mark as bill</p>
                                 <div className="space-y-0.5 max-h-48 overflow-y-auto">
                                   {fixedExpenses.map(e => (
@@ -1723,6 +1787,50 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
                                     </button>
                                   ))}
                                 </div>
+                                {(() => {
+                                  const postedDate = parseUkDate(tx.posted_at);
+                                  const postedKey = format(postedDate, 'yyyy-MM');
+                                  const prevDate = subMonths(postedDate, 1);
+                                  const nextDate = addMonths(postedDate, 1);
+                                  const prevKey = format(prevDate, 'yyyy-MM');
+                                  const nextKey = format(nextDate, 'yyyy-MM');
+                                  const activeKey = getBudgetMonthOverride(tx) || postedKey;
+                                  return (
+                                    <>
+                                      <div className="border-t my-1.5" />
+                                      <p className="text-[10px] font-medium text-muted-foreground mb-1 px-1 flex items-center gap-1">
+                                        <Calendar className="w-3 h-3 text-indigo-500" />
+                                        Count in month
+                                      </p>
+                                      <div className="grid grid-cols-3 gap-1 px-0.5">
+                                        {[
+                                          { key: prevKey, label: format(prevDate, 'MMM'), val: prevKey },
+                                          { key: postedKey, label: format(postedDate, 'MMM'), val: null },
+                                          { key: nextKey, label: format(nextDate, 'MMM'), val: nextKey },
+                                        ].map(opt => {
+                                          const isActive = activeKey === opt.key;
+                                          const isShifted = isActive && opt.val !== null;
+                                          return (
+                                            <button
+                                              key={opt.key}
+                                              onClick={() => handleBudgetMonthAssign(tx, opt.val)}
+                                              className={`text-[10px] py-1 rounded border transition-colors ${
+                                                isShifted
+                                                  ? 'border-indigo-500 bg-indigo-50 text-indigo-700 font-semibold'
+                                                  : isActive
+                                                  ? 'border-slate-400 bg-slate-100 text-slate-900 font-semibold'
+                                                  : 'border-slate-200 text-slate-500 hover:bg-muted/50'
+                                              }`}
+                                              title={`Count in ${formatBudgetMonthLabel(opt.key)}`}
+                                            >
+                                              {opt.label}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    </>
+                                  );
+                                })()}
                                 {(tx as any).fixed_expense_id && (
                                   <>
                                     <div className="border-t my-1.5" />
@@ -1974,6 +2082,53 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
                                 </DropdownMenuItem>
                               )}
 
+                              {/* Budget Month Shift (e.g. early-paid Rent on 30th counted in next month) */}
+                              {(() => {
+                                const postedDate = parseUkDate(tx.posted_at);
+                                const postedKey = format(postedDate, 'yyyy-MM');
+                                const nextDate = addMonths(postedDate, 1);
+                                const prevDate = subMonths(postedDate, 1);
+                                const nextKey = format(nextDate, 'yyyy-MM');
+                                const prevKey = format(prevDate, 'yyyy-MM');
+                                const currentOverride = getBudgetMonthOverride(tx);
+                                return (
+                                  <>
+                                    {currentOverride ? (
+                                      <DropdownMenuItem
+                                        onClick={() => handleBudgetMonthAssign(tx, null)}
+                                        className="flex items-center gap-2 text-xs py-2 cursor-pointer font-medium text-indigo-700 dark:text-indigo-300"
+                                      >
+                                        <Calendar className="w-4 h-4 text-indigo-600" />
+                                        <span className="truncate">
+                                          Reset Month (back to {format(postedDate, 'MMM yyyy')})
+                                        </span>
+                                      </DropdownMenuItem>
+                                    ) : (
+                                      <>
+                                        <DropdownMenuItem
+                                          onClick={() => handleBudgetMonthAssign(tx, nextKey)}
+                                          className="flex items-center gap-2 text-xs py-2 cursor-pointer font-medium"
+                                        >
+                                          <Calendar className="w-4 h-4 text-indigo-600" />
+                                          <span className="truncate">
+                                            Count in {format(nextDate, 'MMM yyyy')} (Next Month)
+                                          </span>
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                          onClick={() => handleBudgetMonthAssign(tx, prevKey)}
+                                          className="flex items-center gap-2 text-xs py-2 cursor-pointer font-medium"
+                                        >
+                                          <Calendar className="w-4 h-4 text-slate-400" />
+                                          <span className="truncate">
+                                            Count in {format(prevDate, 'MMM yyyy')} (Prev Month)
+                                          </span>
+                                        </DropdownMenuItem>
+                                      </>
+                                    )}
+                                  </>
+                                );
+                              })()}
+
                               {/* Holiday / Trip assignment */}
                               {tx.amount < 0 && trips.length > 0 && (
                                 <DropdownMenuItem
@@ -2126,10 +2281,11 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
       <BillSelectDialog
         open={billDialogOpen}
         onOpenChange={setBillDialogOpen}
-        transaction={txForBillDialog}
+        transaction={txForBillDialog ? (finance.transactions.find(t => t.id === txForBillDialog.id) || txForBillDialog) : null}
         fixedExpenses={fixedExpenses}
         baseCurrency={baseCurrency}
         onAssignBill={handleFixedExpenseAssign}
+        onSetBudgetMonth={handleBudgetMonthAssign}
       />
 
       {/* Pot Assignment Dialog (Mobile & Desktop) */}

@@ -121,6 +121,8 @@ export default function FinanceSettingsPanel({ finance }: Props) {
   // FX & Currency
   const [audGbp, setAudGbp] = useState(String((settings?.fx_rates as any)?.AUD_GBP ?? '0.52'));
   const [gbpAud, setGbpAud] = useState(String((settings?.fx_rates as any)?.GBP_AUD ?? '1.92'));
+  const [eurGbp, setEurGbp] = useState(String((settings?.fx_rates as any)?.EUR_GBP ?? '0.84'));
+  const [usdGbp, setUsdGbp] = useState(String((settings?.fx_rates as any)?.USD_GBP ?? '0.78'));
   const [baseCurrency, setBaseCurrency] = useState(settings?.base_currency || 'GBP');
 
   // Emergency Ladder
@@ -250,6 +252,8 @@ export default function FinanceSettingsPanel({ finance }: Props) {
       const rates = (settings.fx_rates || {}) as Record<string, number>;
       setAudGbp(String(rates.AUD_GBP ?? 0.52));
       setGbpAud(String(rates.GBP_AUD ?? 1.92));
+      setEurGbp(String(rates.EUR_GBP ?? 0.84));
+      setUsdGbp(String(rates.USD_GBP ?? 0.78));
       setBaseCurrency(settings.base_currency || 'GBP');
       const tz = (settings as any).user_timezone || safeGetStorage('gvb_user_timezone');
       if (tz) setLivingTimezone(tz);
@@ -270,12 +274,22 @@ export default function FinanceSettingsPanel({ finance }: Props) {
   const handleSaveFX = () => {
     const audVal = parseFloat(audGbp);
     const gbpVal = parseFloat(gbpAud);
-    if (isNaN(audVal) || isNaN(gbpVal)) {
+    const eurVal = parseFloat(eurGbp);
+    const usdVal = parseFloat(usdGbp);
+    if (isNaN(audVal) || isNaN(gbpVal) || isNaN(eurVal) || isNaN(usdVal) || eurVal <= 0 || usdVal <= 0) {
       toast.error('Please enter valid numerical exchange rates');
       return;
     }
     updateSettings({
-      fx_rates: { AUD_GBP: audVal, GBP_AUD: gbpVal },
+      fx_rates: {
+        ...((settings?.fx_rates as any) || {}),
+        AUD_GBP: audVal,
+        GBP_AUD: gbpVal,
+        EUR_GBP: eurVal,
+        GBP_EUR: Math.round((1 / eurVal) * 1000) / 1000,
+        USD_GBP: usdVal,
+        GBP_USD: Math.round((1 / usdVal) * 1000) / 1000,
+      },
       base_currency: baseCurrency,
     });
     toast.success('Exchange rates saved!');
@@ -1270,10 +1284,18 @@ export default function FinanceSettingsPanel({ finance }: Props) {
             <Card className="border-2 border-slate-200/80 shadow-xs">
               <CardHeader className="pb-3">
                 <CardTitle className="text-base font-display font-bold text-slate-900">Exchange Rates</CardTitle>
-                <CardDescription className="text-xs">Manual FX rates for currency conversions between AUD and GBP.</CardDescription>
+                <CardDescription className="text-xs">FX rates used to convert overseas spending (EUR, AUD, USD, plus auto travel currencies like THB &amp; CHF) into GBP.</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold text-slate-700">1 EUR = ? GBP</Label>
+                    <Input type="number" step="0.001" value={eurGbp} onChange={e => setEurGbp(e.target.value)} className="h-9 text-xs" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold text-slate-700">1 USD = ? GBP</Label>
+                    <Input type="number" step="0.001" value={usdGbp} onChange={e => setUsdGbp(e.target.value)} className="h-9 text-xs" />
+                  </div>
                   <div className="space-y-1.5">
                     <Label className="text-xs font-semibold text-slate-700">1 AUD = ? GBP</Label>
                     <Input type="number" step="0.001" value={audGbp} onChange={e => setAudGbp(e.target.value)} className="h-9 text-xs" />

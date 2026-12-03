@@ -3,6 +3,7 @@ import { FinanceContext } from '@/contexts/FinanceContext';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { toast } from 'sonner';
+import { DEFAULT_FX_RATES, convertCurrencyAmount } from '@/lib/fxRates';
 
 export interface FixedExpense {
   id: string;
@@ -119,7 +120,7 @@ export const FREQ_TO_WEEKLY: Record<string, number> = new Proxy(
   }
 );
 
-const DEFAULT_FX: Record<string, number> = { AUD_GBP: 0.52, GBP_AUD: 1.92 };
+const DEFAULT_FX: Record<string, number> = DEFAULT_FX_RATES;
 
 function isActiveOn(e: Pick<FixedExpense, 'effective_from' | 'effective_to'>, isoDate: string): boolean {
   if (e.effective_from && isoDate < e.effective_from) return false;
@@ -128,13 +129,7 @@ function isActiveOn(e: Pick<FixedExpense, 'effective_from' | 'effective_to'>, is
 }
 
 function convert(amount: number, from: string, to: string, fx: Record<string, number>): number {
-  if (from === to) return amount;
-  const key = `${from}_${to}`;
-  const rate = fx[key];
-  if (rate) return amount * rate;
-  const inverse = fx[`${to}_${from}`];
-  if (inverse) return amount / inverse;
-  return amount;
+  return convertCurrencyAmount(amount, from, to, fx);
 }
 
 export function useFixedExpensesState() {

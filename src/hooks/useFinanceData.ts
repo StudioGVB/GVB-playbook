@@ -5,7 +5,9 @@ import { toast } from 'sonner';
 import { computeTxFingerprint } from '@/lib/txFingerprint';
 import { FinanceContext } from '@/contexts/FinanceContext';
 import { recalibrateBankTimestamp, formatInTimezone } from '@/lib/timezoneEngine';
-import { formatUkDate } from '@/lib/financeUtils';
+import { buildGoalDescriptionWithArchive } from '@/lib/goalArchive';
+import { formatUkDate, getEffectiveTxMonthDate } from '@/lib/financeUtils';
+import { DEFAULT_FX_RATES, convertCurrencyAmount } from '@/lib/fxRates';
 import { deduplicateTransactions } from '@/lib/deduplication';
 import { subDays } from 'date-fns';
 
@@ -80,6 +82,8 @@ export interface FinanceGoal {
   percent_allocation: number;
   color: string | null;
   refill_when_spent?: boolean;
+  is_archived?: boolean;
+  archived_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -393,40 +397,9 @@ export function useFinanceDataState() {
       // Determine base currency & fx from settings (or default) so we can enrich tx with base_amount
       const settingsData = setRes.data as any;
       const baseCurrency = (settingsData?.base_currency || 'GBP').toUpperCase();
-      const DEFAULT_FX_RATES: Record<string, number> = {
-        AUD_GBP: 0.52,
-        GBP_AUD: 1.92,
-        EUR_GBP: 0.85,
-        GBP_EUR: 1.18,
-        USD_GBP: 0.78,
-        GBP_USD: 1.28,
-      };
-      const fxRates: Record<string, number> = {
-        ...DEFAULT_FX_RATES,
-        ...((settingsData?.fx_rates || {}) as Record<string, number>),
-      };
-      const toBase = (amt: number, cur?: string | null) => {
-        if (!cur) return amt;
-        const upperCur = cur.toUpperCase();
-        const upperBase = baseCurrency.toUpperCase();
-        if (upperCur === upperBase) return amt;
-        const directKey = `${upperCur}_${upperBase}`;
-        const direct = fxRates[directKey];
-        if (direct) return amt * direct;
-        const inverseKey = `${upperBase}_${upperCur}`;
-        const inverse = fxRates[inverseKey];
-        if (inverse && inverse !== 0) return amt / inverse;
-
-        if (upperCur === 'AUD' && upperBase === 'GBP') return amt * 0.52;
-        if (upperCur === 'GBP' && upperBase === 'AUD') return amt * 1.92;
-        if (upperCur === 'EUR' && upperBase === 'GBP') return amt * 0.85;
-        if (upperCur === 'GBP' && upperBase === 'EUR') return amt * 1.18;
-        if (upperCur === 'USD' && upperBase === 'GBP') return amt * 0.78;
-        if (upperCur === 'GBP' && upperBase === 'USD') return amt * 1.28;
-
-        console.warn(`[fx] no rate for ${cur}->${baseCurrency}, using 1:1`);
-        return amt;
-      };
+      const userFxRates = (settingsData?.fx_rates || {}) as Record<string, number>;
+      const toBase = (amt: number, cur?: string | null) =>
+        convertCurrencyAmount(amt, cur, baseCurrency, userFxRates);
 
       const accountById = new Map<string, any>((accRes.data || []).map((a: any) => [a.id, a]));
 
@@ -906,11 +879,14 @@ export function useFinanceDataState() {
             ? fixedExpensesList.find(f => f.id === tx.fixed_expense_id)
             : undefined;
 
+          const effDate = getEffectiveTxMonthDate(tx, catByIdMap);
+          const effIso = `${effDate.getFullYear()}-${String(effDate.getMonth() + 1).padStart(2, '0')}-${String(effDate.getDate()).padStart(2, '0')}`;
+          const effMonthKey = effIso.slice(0, 7);
+
           if (!matchedFe && fixedExpensesList.length > 0) {
             matchedFe = fixedExpensesList.find(fe => {
-              const iso = String(tx.posted_at || '').slice(0, 10);
-              if (fe.effective_from && iso < String(fe.effective_from).slice(0, 10)) return false;
-              if (fe.effective_to && iso > String(fe.effective_to).slice(0, 10)) return false;
+              if (fe.effective_from && effIso < String(fe.effective_from).slice(0, 10)) return false;
+              if (fe.effective_to && effIso > String(fe.effective_to).slice(0, 10)) return false;
               if (!matchesBillTitle(fe, tx)) return false;
 
               const feMonthlyBase = toBase((Number(fe.amount) || 0) * getMonthlyMult(fe.frequency), fe.currency || baseCurrency);
@@ -932,8 +908,7 @@ export function useFinanceDataState() {
           }
 
           if (matchedFe) {
-            const monthKey = String(tx.posted_at || '').slice(0, 7);
-            const groupKey = `${matchedFe.id}::${monthKey}`;
+            const groupKey = `${matchedFe.id}::${effMonthKey}`;
             const arr = txByFeAndMonth.get(groupKey) || [];
             arr.push({ tx, fe: matchedFe });
             txByFeAndMonth.set(groupKey, arr);
@@ -1356,6 +1331,40 @@ export function useFinanceDataState() {
       console.error('[updateGoal] Error:', error);
       toast.error(`Update failed: ${error.message}`);
       return;
+    }
+    await fetchAll();
+  };
+
+  const archiveGoal = async (
+    id: string,
+    archived: boolean,
+    options?: { zeroAssigned?: boolean }
+  ) => {
+    const existing = goals.find(g => g.id === id);
+    if (!existing) return;
+    if (archived && ((existing as any).is_stash || /stash/i.test(existing.name))) {
+      toast.error('Savings Stash is a permanent core pot and cannot be archived');
+      return;
+    }
+    const nextDescription = buildGoalDescriptionWithArchive(
+      existing.description,
+      archived,
+      archived ? new Date().toISOString() : null,
+    );
+    const updates: Record<string, any> = {
+      description: nextDescription,
+    };
+    if (archived && options?.zeroAssigned) {
+      updates.assigned_amount = 0;
+    }
+    const { error } = await supabase.from('finance_goals').update(updates).eq('id', id);
+    if (error) {
+      console.error('[archiveGoal] Error:', error);
+      toast.error(`Failed to ${archived ? 'archive' : 'restore'} pool: ${error.message}`);
+      return;
+    }
+    if (archived && options?.zeroAssigned) {
+      localStorage.setItem(`gvb_pool_manual_zero_${id}`, 'true');
     }
     await fetchAll();
   };
@@ -2456,16 +2465,8 @@ export function useFinanceDataState() {
 
   // -- Computed values --
   const convertToBase = useCallback((amount: number, fromCurrency: string): number => {
-    if (!settings) return amount;
-    const base = settings.base_currency;
-    if (!fromCurrency || fromCurrency === base) return amount;
-    const rates = (settings.fx_rates || {}) as Record<string, number>;
-    const direct = rates[`${fromCurrency}_${base}`];
-    if (direct) return amount * direct;
-    const inverse = rates[`${base}_${fromCurrency}`];
-    if (inverse && inverse !== 0) return amount / inverse;
-    console.warn(`[fx] no rate for ${fromCurrency}->${base}, using 1:1`);
-    return amount;
+    const base = (settings?.base_currency || 'GBP').toUpperCase();
+    return convertCurrencyAmount(amount, fromCurrency, base, (settings?.fx_rates || {}) as Record<string, number>);
   }, [settings]);
 
   const totalCashByCurrency = useCallback(() => {
@@ -2524,7 +2525,7 @@ export function useFinanceDataState() {
     addAccount, updateAccount, deleteAccount,
     importTransactions, updateTransaction,
     addManualTransaction, deleteTransaction, getOrCreateExternalAccount,
-    addGoal, deleteGoal, updateGoal, saveGoalPlan,
+    addGoal, deleteGoal, updateGoal, archiveGoal, saveGoalPlan,
     updateSettings, addCategory, updateCategory, deleteCategory,
     convertToBase, totalCashByCurrency, totalCashBase,
     checkUpStatus, syncUpTransactions, categorizeTransactions,

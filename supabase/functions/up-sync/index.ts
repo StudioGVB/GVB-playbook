@@ -193,6 +193,12 @@ serve(async (req) => {
           tags: tagIds.length > 0 ? tagIds : null,
           createdAt,
           settledAt,
+          ...(tx.attributes.foreignAmount?.currencyCode && tx.attributes.foreignAmount?.value
+            ? {
+                foreign_currency: String(tx.attributes.foreignAmount.currencyCode).toUpperCase(),
+                foreign_amount: parseFloat(tx.attributes.foreignAmount.value) || 0,
+              }
+            : {}),
         },
       }
     }))

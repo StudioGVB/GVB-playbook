@@ -301,6 +301,14 @@ serve(async (req) => {
               category: tx.category || null,
               merchantId: tx.merchant?.id || null,
               scheme: tx.scheme || null,
+              ...(tx.local_currency && tx.local_currency !== (tx.currency || 'GBP') && tx.local_amount
+                ? {
+                    local_currency: String(tx.local_currency).toUpperCase(),
+                    local_amount: (Number(tx.local_amount) || 0) / 100,
+                    foreign_currency: String(tx.local_currency).toUpperCase(),
+                    foreign_amount: (Number(tx.local_amount) || 0) / 100,
+                  }
+                : {}),
             },
           }
         }))

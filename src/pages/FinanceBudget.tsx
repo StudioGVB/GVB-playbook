@@ -14,6 +14,7 @@ import { isTxInAnyTripSpend, computePoolAndTripSpendInRange, type PoolFundedSumm
 import { deduplicateTransactions } from '@/lib/deduplication';
 import { parseCoverMeta, planOverspendCover, planUnderspendRepay, type CoverMeta, type CoverStep } from '@/lib/overspendCover';
 import { formatCurrency, baseAmt, parseUkDate } from '@/lib/financeUtils';
+import { getForeignCurrencyDisplay } from '@/lib/fxRates';
 import { subDays, startOfDay, startOfWeek, endOfWeek, endOfMonth, addMonths, differenceInDays, format, addWeeks, subWeeks, isSameWeek, addDays } from 'date-fns';
 import { Lock, ShoppingCart, PartyPopper, Zap, X, Info, TrendingDown, Calendar as CalendarIcon, Shield, Target, ChevronDown, History, Clock, Check, Plane, ChevronLeft, ChevronRight, RefreshCw, Sparkles, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -2157,9 +2158,7 @@ export default function FinanceBudget() {
                         const cat = catMap.get(tx.category_id || '');
                         const isEssential = essentialCatIds.has(tx.category_id || '');
                         const amt = Math.abs(baseAmt(tx));
-                        const txCur = (tx.currency || baseCurrency).toUpperCase();
-                        const isForeign = txCur !== baseCurrency;
-                        const nativeAmt = Math.abs(Number(tx.amount) || 0);
+                        const foreign = getForeignCurrencyDisplay(tx, baseCurrency);
                         return (
                           <div
                             key={tx.id}
@@ -2217,9 +2216,9 @@ export default function FinanceBudget() {
                               <span className="text-sm font-bold tabular-nums text-slate-900">
                                 {fmt(amt)}
                               </span>
-                              {isForeign && (
+                              {foreign && (
                                 <span className="text-[11px] font-medium text-slate-500 tabular-nums">
-                                  {formatCurrency(nativeAmt, txCur)} {txCur}
+                                  {formatCurrency(foreign.amount, foreign.currency)} {foreign.currency}
                                 </span>
                               )}
                             </div>
@@ -2248,9 +2247,7 @@ export default function FinanceBudget() {
                         const tx = entry.tx;
                         const isTrip = entry.kind === 'trip';
                         const isRefund = entry.amountBase < 0;
-                        const txCur = (tx.currency || baseCurrency).toUpperCase();
-                        const isForeign = txCur !== baseCurrency;
-                        const nativeAmt = Math.abs(Number(tx.amount) || 0);
+                        const foreign = getForeignCurrencyDisplay(tx, baseCurrency);
                         return (
                           <div
                             key={tx.id}
@@ -2290,9 +2287,9 @@ export default function FinanceBudget() {
                               <span className={cn("text-sm font-bold tabular-nums", isRefund ? "text-emerald-700" : isTrip ? "text-sky-900" : "text-indigo-900")}>
                                 {isRefund ? `−${fmt(Math.abs(entry.amountBase))}` : fmt(entry.amountBase)}
                               </span>
-                              {isForeign && (
+                              {foreign && (
                                 <span className="text-[11px] font-medium text-slate-500 tabular-nums">
-                                  {formatCurrency(nativeAmt, txCur)} {txCur}
+                                  {formatCurrency(foreign.amount, foreign.currency)} {foreign.currency}
                                 </span>
                               )}
                             </div>
@@ -2338,9 +2335,7 @@ export default function FinanceBudget() {
                 const tx = entry.tx;
                 const isTrip = entry.kind === 'trip';
                 const isRefund = entry.amountBase < 0;
-                const txCur = (tx.currency || baseCurrency).toUpperCase();
-                const isForeign = txCur !== baseCurrency;
-                const nativeAmt = Math.abs(Number(tx.amount) || 0);
+                const foreign = getForeignCurrencyDisplay(tx, baseCurrency);
                 return (
                   <div
                     key={tx.id}
@@ -2373,9 +2368,9 @@ export default function FinanceBudget() {
                       <span className={cn("text-sm font-bold tabular-nums block", isRefund ? "text-emerald-700" : "text-slate-900")}>
                         {isRefund ? `−${fmt(Math.abs(entry.amountBase))}` : fmt(entry.amountBase)}
                       </span>
-                      {isForeign && (
+                      {foreign && (
                         <span className="text-[11px] text-slate-500 tabular-nums">
-                          {formatCurrency(nativeAmt, txCur)} {txCur}
+                          {formatCurrency(foreign.amount, foreign.currency)} {foreign.currency}
                         </span>
                       )}
                     </div>

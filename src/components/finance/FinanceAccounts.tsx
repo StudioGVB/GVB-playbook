@@ -11,6 +11,7 @@ import { Plus, Trash2, Wallet, RefreshCw, Loader2, Building2, Landmark, CreditCa
 import { Checkbox } from '@/components/ui/checkbox';
 import { Badge } from '@/components/ui/badge';
 import { formatCurrency, parseUkDate } from '@/lib/financeUtils';
+import { convertCurrencyAmount } from '@/lib/fxRates';
 import { parseBankCSV, parseNetBankMarkdown } from '@/lib/csvParser';
 import { format, startOfWeek, startOfMonth, isAfter } from 'date-fns';
 import { toast } from 'sonner';
@@ -107,21 +108,26 @@ export default function FinanceAccounts({ finance }: Props) {
     return map;
   }, [importLogs]);
 
-  // Spending stats per account (this week + this month, expenses only)
+  // Spending stats per account (this week + this month, expenses only — properly converted to account currency)
   const spendByAccount = useMemo(() => {
     const now = new Date();
     const weekStart = startOfWeek(now, { weekStartsOn: 1 });
     const monthStart = startOfMonth(now);
+    const accCurrencyById = new Map(accounts.map(a => [a.id, a.currency || 'GBP']));
+    const userRates = (finance.settings?.fx_rates || {}) as Record<string, number>;
     const map: Record<string, { week: number; month: number }> = {};
     for (const tx of transactions) {
       if (tx.amount >= 0 || tx.is_transfer || tx.transfer_group_id) continue;
       const d = parseUkDate(tx.posted_at);
+      const accCur = accCurrencyById.get(tx.account_id) || 'GBP';
+      const txCur = (tx.currency || accCur).toUpperCase();
+      const convertedAmt = convertCurrencyAmount(Math.abs(tx.amount), txCur, accCur, userRates);
       if (!map[tx.account_id]) map[tx.account_id] = { week: 0, month: 0 };
-      if (d >= weekStart) map[tx.account_id].week += Math.abs(tx.amount);
-      if (d >= monthStart) map[tx.account_id].month += Math.abs(tx.amount);
+      if (d >= weekStart) map[tx.account_id].week += convertedAmt;
+      if (d >= monthStart) map[tx.account_id].month += convertedAmt;
     }
     return map;
-  }, [transactions]);
+  }, [transactions, accounts, finance.settings?.fx_rates]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);

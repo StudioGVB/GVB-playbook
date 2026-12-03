@@ -3,10 +3,11 @@ import { FinanceAssumptions } from '@/hooks/useFinanceAssumptions';
 import type { FinanceTrip } from '@/hooks/useFinanceTrips';
 import { startOfWeek, endOfWeek, subWeeks, addWeeks, differenceInCalendarDays, format, startOfMonth, endOfMonth, startOfDay, addDays } from 'date-fns';
 import type { WeekType } from '@/hooks/useWeekTypes';
-import { isExcludedSpendDate, weekOverlapsExclusion, baseAmt, parseUkDate } from './financeUtils';
+import { isExcludedSpendDate, weekOverlapsExclusion, baseAmt, parseUkDate, getEffectiveTxMonthDate } from './financeUtils';
 import { calcTakeHome } from './ukTakeHome';
 import { deduplicateTransactions } from './deduplication';
 import { parseCoverMeta, planOverspendCover } from './overspendCover';
+import { isGoalArchived } from './goalArchive';
 import { computeMonthlyPotSchedule } from './potPacingEngine';
 import {
   computeWeekAllowanceFromDays,
@@ -603,7 +604,7 @@ export function computePolicySnapshot(
   const extraFixedThisMonth = transactions.reduce((sum, tx) => {
     const extra = Number((tx as any).extra_fixed_bill_amount) || 0;
     if (extra <= 0) return sum;
-    return String(tx.posted_at || '').startsWith(monthPrefix) ? sum + extra : sum;
+    return format(getEffectiveTxMonthDate(tx, categories), 'yyyy-MM') === monthPrefix ? sum + extra : sum;
   }, 0);
   const fixedMonthly = (fixedExpensesMonthly ?? 0) + extraFixedThisMonth;
   const survivalCostMonthly = fixedMonthly + essentialVariable;
@@ -621,7 +622,7 @@ export function computePolicySnapshot(
   const isEmergencyGoal = (g: FinanceGoal) =>
     (g as any).is_emergency === true || g.name.toLowerCase().includes('emergency');
   const totalGoalAllocations = goals
-    .filter(g => !isEmergencyGoal(g))
+    .filter(g => !isEmergencyGoal(g) && !isGoalArchived(g))
     .reduce((s, g) => s + convertToBase(g.assigned_amount || 0, g.currency), 0);
 
   // Target savings
@@ -1168,13 +1169,17 @@ export function computeRequiredGoalSavingsMonthly(
     const goalId = (tx as any)?.goal_id;
     const amt = Number(tx?.amount) || 0;
     if (!goalId || amt >= 0 || tx?.is_transfer) continue;
-    const baseVal = Math.abs(convertToBase ? convertToBase(amt, tx?.currency || 'GBP') : amt);
+    const hasBaseAmt = typeof (tx as any)?.base_amount === 'number' && !Number.isNaN((tx as any).base_amount);
+    const baseVal = hasBaseAmt
+      ? Math.abs((tx as any).base_amount)
+      : Math.abs(convertToBase ? convertToBase(amt, tx?.currency || 'GBP') : amt);
     spentByGoalBase.set(goalId, (spentByGoalBase.get(goalId) || 0) + baseVal);
   }
 
   let poolSavingsMonthly = 0;
   const daysInThisMonth = Math.max(1, differenceInCalendarDays(endOfMonth(now), monthStartAnchor) + 1);
   for (const g of (goals || [])) {
+    if (isGoalArchived(g)) continue;
     const lower = (g.name || '').trim().toLowerCase();
     if (
       (g as any)?.is_stash ||
@@ -1247,7 +1252,7 @@ export function computeMoneySplit(
   const extraFixedInRefMonth = transactions.reduce((sum, tx) => {
     const extra = Number((tx as any).extra_fixed_bill_amount) || 0;
     if (extra <= 0) return sum;
-    return String(tx.posted_at || '').startsWith(refMonthPrefix) ? sum + extra : sum;
+    return format(getEffectiveTxMonthDate(tx, categories), 'yyyy-MM') === refMonthPrefix ? sum + extra : sum;
   }, 0);
   let monthlyMandatory = (fixedExpensesMonthly ?? 0) + extraFixedInRefMonth;
   if (!fixedExpensesMonthly) {
