@@ -17,33 +17,40 @@ export default function Home() {
   if (!tripsLoading && !financeLoading && activeTrip && !forceBudget) {
     const goal = activeTrip.goal_id ? goals.find(g => g.id === activeTrip.goal_id) || null : null;
     return (
-      <div className="py-1 sm:py-3">
-        <TravelHome
-          trip={activeTrip}
-          goal={goal}
-          transactions={transactions}
-          categories={categories}
-          currency={settings?.base_currency || 'GBP'}
-          onExitToBudget={() => setForceBudget(true)}
-        />
-      </div>
+      <TravelHome
+        trip={activeTrip}
+        goal={goal}
+        transactions={transactions}
+        categories={categories}
+        currency={settings?.base_currency || 'GBP'}
+        onExitToBudget={() => setForceBudget(true)}
+      />
     );
   }
 
   return (
     <div className="space-y-4">
       {!tripsLoading && activeTrip && forceBudget && (
-        <div className="max-w-5xl mx-auto rounded-2xl border-2 border-sky-300 bg-sky-50/90 px-4 py-2.5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 min-w-0 text-xs sm:text-sm font-semibold text-sky-900">
-            <Plane className="w-4 h-4 text-sky-600 shrink-0" />
-            <span className="truncate">Holiday Mode Active · {activeTrip.name}</span>
+        <div className="max-w-5xl mx-auto rounded-2xl border border-sky-200/90 bg-white shadow-2xs px-3.5 py-2.5 flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-sky-100 flex items-center justify-center shrink-0">
+              <Plane className="w-3.5 h-3.5 text-sky-600" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-sky-600 leading-none">
+                Holiday Mode Active
+              </p>
+              <p className="text-xs sm:text-sm font-bold text-slate-900 truncate mt-0.5">
+                {activeTrip.name}
+              </p>
+            </div>
           </div>
           <Button
             size="sm"
             onClick={() => setForceBudget(false)}
-            className="bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold h-8 shrink-0"
+            className="bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold h-8 px-3 rounded-xl shrink-0"
           >
-            Back to Holiday Hub
+            Holiday Hub
           </Button>
         </div>
       )}

@@ -90,7 +90,7 @@ export default function Layout() {
 
   const pageTitle = useMemo(() => {
     const p = location.pathname;
-    if (p === '/') return 'Life Control';
+    if (p === '/') return activeTrip ? activeTrip.name : 'Home';
     if (p === '/tasks') return 'Tasks';
     if (p === '/projects') return 'Projects';
     if (p.startsWith('/projects/')) return 'Project Detail';
@@ -108,7 +108,7 @@ export default function Layout() {
     if (p === '/cover-letters') return 'Job Applications';
     if (p === '/settings') return 'Settings';
     return 'Life Control';
-  }, [location.pathname]);
+  }, [location.pathname, activeTrip]);
 
   useEffect(() => { if (isFinanceRoute) setFinanceOpen(true); }, [isFinanceRoute]);
   useEffect(() => { if (isTravelRoute) setTravelOpen(true); }, [isTravelRoute]);
@@ -161,8 +161,15 @@ export default function Layout() {
                 <Menu className="w-5 h-5" />
               </Button>
               <div className="min-w-0">
-                <span className="text-[10px] uppercase font-bold tracking-wider text-muted-foreground block -mb-0.5">
-                  Life Control
+                <span
+                  className={cn(
+                    "text-[10px] uppercase font-bold tracking-wider block -mb-0.5",
+                    location.pathname === '/' && activeTrip
+                      ? "text-sky-600"
+                      : "text-muted-foreground"
+                  )}
+                >
+                  {location.pathname === '/' && activeTrip ? 'Holiday Mode' : 'Life Control'}
                 </span>
                 <h1 className="text-sm font-bold text-foreground tracking-tight truncate">
                   {pageTitle}
@@ -374,7 +381,9 @@ export default function Layout() {
       {/* Main content */}
       <main className={cn(
         "flex-1 min-w-0 overflow-y-auto overflow-x-clip",
-        (isFinanceRoute || location.pathname === '/') && "bg-[#FFF5FA]",
+        location.pathname === '/' && activeTrip
+          ? "bg-gradient-to-b from-sky-50/80 via-slate-50/40 to-white dark:from-sky-950/20 dark:to-background"
+          : (isFinanceRoute || location.pathname === '/') && "bg-[#FFF5FA]",
         isMobile && (isFinanceRoute ? "pt-[96px] pb-28" : "pt-14 pb-28")
       )}>
         <div className={cn(

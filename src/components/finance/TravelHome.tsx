@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Progress } from '@/components/ui/progress';
 import { Input } from '@/components/ui/input';
 import {
   Dialog,
@@ -14,18 +13,23 @@ import {
 import {
   Plane,
   Calendar as CalendarIcon,
-  Wallet,
   Sun,
   ArrowRight,
   BarChart3,
   Plus,
   Palmtree,
   Snowflake,
-  Sparkles,
   RefreshCw,
   AlertTriangle,
   PiggyBank,
   Link2,
+  Receipt,
+  LayoutDashboard,
+  ChevronDown,
+  ChevronUp,
+  X,
+  TrendingDown,
+  TrendingUp,
 } from 'lucide-react';
 import { format, isSameDay } from 'date-fns';
 import { useNavigate } from 'react-router-dom';
@@ -48,37 +52,14 @@ interface TravelHomeProps {
   currency?: string;
 }
 
-// Decorative Palm Tree Watermark SVG
-function PalmTreeWatermark({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 100 100" fill="currentColor" className={className}>
-      <path d="M50 90 Q 48 50 40 25 C 42 22 58 22 60 25 Q 52 50 50 90 Z" />
-      <path d="M40 25 C 25 15 5 20 0 35 C 15 35 30 30 40 25 Z" />
-      <path d="M60 25 C 75 15 95 20 100 35 C 85 35 70 30 60 25 Z" />
-      <path d="M45 22 C 35 5 15 0 0 5 C 10 15 25 20 45 22 Z" />
-      <path d="M55 22 C 65 5 85 0 100 5 C 90 15 75 20 55 22 Z" />
-      <path d="M50 20 C 50 0 50 -10 50 -10 C 45 5 45 15 50 20 Z" />
-    </svg>
-  );
-}
-
-// Decorative Snowflake Watermark SVG
-function SnowflakeWatermark({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" className={className}>
-      <line x1="12" y1="2" x2="12" y2="22" />
-      <line x1="2" y1="12" x2="22" y2="12" />
-      <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
-      <line x1="4.93" y1="19.07" x2="19.07" y2="4.93" />
-      <polygon points="12 6 10 4 14 4" fill="currentColor" />
-      <polygon points="12 18 10 20 14 20" fill="currentColor" />
-      <polygon points="6 12 4 10 4 14" fill="currentColor" />
-      <polygon points="18 12 20 10 20 14" fill="currentColor" />
-    </svg>
-  );
-}
-
-export function TravelHome({ trip, goal, transactions, categories = [], onExitToBudget, currency }: TravelHomeProps) {
+export function TravelHome({
+  trip,
+  goal,
+  transactions,
+  categories = [],
+  onExitToBudget,
+  currency,
+}: TravelHomeProps) {
   const navigate = useNavigate();
   const finance = useFinanceData();
   const { trips } = useFinanceTrips();
@@ -87,6 +68,7 @@ export function TravelHome({ trip, goal, transactions, categories = [], onExitTo
 
   const [syncingBanks, setSyncingBanks] = useState(false);
   const [selectedDayFilter, setSelectedDayFilter] = useState<Date | null>(null);
+  const [showAllDays, setShowAllDays] = useState(false);
   const [topUpOpen, setTopUpOpen] = useState(false);
   const [topUpAmount, setTopUpAmount] = useState('');
   const [toppingUp, setToppingUp] = useState(false);
@@ -178,351 +160,504 @@ export function TravelHome({ trip, goal, transactions, categories = [], onExitTo
     }
   };
 
-  const isTodayOver = stats.todayLeft < 0;
-  const isPoolOver = stats.poolRemaining < 0;
+  // For long trips (> 8 days), show a focused 7-day window around today until expanded
+  const visibleDays = useMemo(() => {
+    if (showAllDays || stats.dailyBreakdown.length <= 8) return stats.dailyBreakdown;
+    const todayIdx = stats.dailyBreakdown.findIndex(d => d.isToday);
+    const center = todayIdx >= 0 ? todayIdx : 0;
+    const startIdx = Math.max(0, Math.min(stats.dailyBreakdown.length - 7, center - 3));
+    return stats.dailyBreakdown.slice(startIdx, startIdx + 7);
+  }, [stats.dailyBreakdown, showAllDays]);
+
+  const isTodayOver = Boolean(goal) && stats.todayLeft < 0;
+  const isPoolOver = Boolean(goal) && stats.poolRemaining < 0;
+  const canTopUp = Boolean(goal && stashGoal && stashBalanceBase > 0);
+  const projectedDiff = goal ? stats.projectedTotalEnd - stats.totalFundedBudget : 0;
 
   return (
-    <div className="relative overflow-hidden space-y-4 sm:space-y-5 max-w-5xl mx-auto px-3 sm:px-4 py-3.5 sm:py-4 rounded-3xl bg-gradient-to-br from-sky-500/[0.08] via-sky-500/[0.02] to-amber-500/[0.03] border border-sky-500/20 shadow-sm">
-      {/* Light Opacity Background Decorations Layer */}
-      <div className="absolute inset-0 pointer-events-none z-0 overflow-hidden select-none">
-        {isWinterTheme ? (
-          <>
-            <SnowflakeWatermark className="absolute -top-8 -left-8 w-56 h-56 text-sky-500 opacity-20 transform -rotate-12" />
-            <SnowflakeWatermark className="absolute top-1/3 -right-12 w-72 h-72 text-sky-600 opacity-15 transform rotate-45" />
-            <SnowflakeWatermark className="absolute -bottom-10 left-10 w-64 h-64 text-sky-400 opacity-20 transform rotate-12" />
-          </>
-        ) : (
-          <>
-            <PalmTreeWatermark className="absolute -top-12 -right-10 w-72 h-72 text-sky-500 opacity-20 transform rotate-12" />
-            <PalmTreeWatermark className="absolute top-1/3 -left-20 w-80 h-80 text-sky-600 opacity-15 transform -rotate-45" />
-            <PalmTreeWatermark className="absolute -bottom-14 right-10 w-80 h-80 text-amber-500 opacity-20 transform rotate-6" />
-          </>
-        )}
-      </div>
-
-      {/* Main Content */}
-      <div className="relative z-10 space-y-4 sm:space-y-5">
-        {/* Top Notification Banner Strip */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 sm:px-5 rounded-2xl bg-gradient-to-r from-sky-500/15 via-sky-500/10 to-background/60 backdrop-blur-md border border-sky-500/30 text-foreground shadow-xs">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-sky-500/20 flex items-center justify-center flex-shrink-0 text-sky-600 dark:text-sky-300 font-bold text-base">
-              {isWinterTheme ? <Snowflake className="w-4 h-4 text-sky-500" /> : <Palmtree className="w-4 h-4 text-sky-500" />}
-            </div>
-            <div className="min-w-0">
-              <p className="text-xs sm:text-sm font-bold tracking-tight flex items-center gap-1.5 flex-wrap">
-                <span>Holiday Mode Active</span>
-                <Badge variant="outline" className="text-[10px] border-sky-500/30 text-sky-600 dark:text-sky-400 bg-sky-500/10 gap-1">
-                  <Sparkles className="w-3 h-3 text-sky-500" /> Auto-Deducting Pool
-                </Badge>
-              </p>
-              <p className="text-[11px] text-muted-foreground truncate hidden sm:block">
-                Card spending during <span className="font-semibold text-foreground">{trip.name}</span> automatically deducts from your holiday pool & stays isolated from regular living spend.
-              </p>
-            </div>
+    <div className="space-y-4 sm:space-y-5 max-w-5xl mx-auto pb-8">
+      {/* ═══ COMPACT SINGLE-ROW HEADER ═══ */}
+      <div className="flex items-start sm:items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-sky-500/15 border border-sky-200/80 flex items-center justify-center shrink-0 text-sky-600">
+            {isWinterTheme ? (
+              <Snowflake className="w-4 h-4 sm:w-5 sm:h-5" />
+            ) : (
+              <Palmtree className="w-4 h-4 sm:w-5 sm:h-5" />
+            )}
           </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={handleSyncBanks}
-              disabled={syncingBanks}
-              className="flex-1 sm:flex-initial gap-1.5 text-xs font-bold border-sky-500/40 hover:bg-sky-500/15 text-sky-700 dark:text-sky-300 bg-background/90 h-8"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${syncingBanks ? 'animate-spin' : ''}`} />
-              {syncingBanks ? 'Syncing…' : 'Sync Banks'}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={onExitToBudget}
-              className="flex-1 sm:flex-initial gap-1 text-xs font-bold border-slate-300/70 hover:bg-background text-foreground bg-background/80 h-8"
-            >
-              Standard <ArrowRight className="w-3 h-3" />
-            </Button>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <h1 className="text-lg sm:text-2xl font-black tracking-tight text-slate-900 dark:text-foreground truncate">
+                {trip.name}
+              </h1>
+              <span className="rounded-full bg-sky-100 text-sky-700 px-2 py-0.5 text-[10px] font-bold shrink-0">
+                Day {stats.dayIndex}/{stats.totalDays}
+              </span>
+            </div>
+            <p className="text-[11px] sm:text-xs text-slate-500 flex items-center gap-1 mt-0.5 truncate">
+              <CalendarIcon className="w-3 h-3 shrink-0 text-sky-500" />
+              <span>
+                {startLocal && format(startLocal, 'd MMM')} – {endLocal && format(endLocal, 'd MMM')}
+              </span>
+              <span className="text-slate-300">·</span>
+              <span>
+                {stats.daysRemaining}d left
+              </span>
+              {goal && (
+                <>
+                  <span className="text-slate-300 hidden sm:inline">·</span>
+                  <span className="truncate hidden sm:inline text-sky-700 font-medium">{goal.name}</span>
+                </>
+              )}
+            </p>
           </div>
         </div>
 
-        {/* Trip Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-sky-500/15 flex items-center justify-center border border-sky-500/30 shadow-xs shrink-0">
-              <Plane className="w-5 h-5 sm:w-6 sm:h-6 text-sky-500" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-xl sm:text-2xl font-black tracking-tight truncate">
-                  {trip.name}
-                </h1>
-                <Badge className="bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30 text-[11px] shrink-0">
-                  Day {stats.dayIndex} of {stats.totalDays}
-                </Badge>
-              </div>
-              <p className="text-xs text-muted-foreground flex items-center gap-1.5 mt-0.5 flex-wrap">
-                <CalendarIcon className="w-3 h-3 shrink-0" />
-                {startLocal && format(startLocal, 'MMM d')} → {endLocal && format(endLocal, 'MMM d, yyyy')}
-                <span className="text-muted-foreground/70">· {stats.daysRemaining} day{stats.daysRemaining !== 1 ? 's' : ''} remaining</span>
-              </p>
-            </div>
+        {/* Sleek compact pill controls */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleSyncBanks}
+            disabled={syncingBanks}
+            className="h-8 px-2.5 sm:px-3 rounded-xl bg-white dark:bg-card border border-slate-200/90 shadow-2xs inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-bold text-sky-700 hover:bg-sky-50 active:scale-95 transition-all disabled:opacity-50 cursor-pointer"
+            title="Sync latest transactions from Monzo, Wise & Up"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncingBanks ? 'animate-spin' : ''}`} />
+            <span>{syncingBanks ? 'Syncing' : 'Sync'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onExitToBudget}
+            className="h-8 px-2.5 sm:px-3 rounded-xl bg-white dark:bg-card border border-slate-200/90 shadow-2xs inline-flex items-center gap-1 text-[11px] sm:text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-50 active:scale-95 transition-all cursor-pointer"
+            title="Switch to normal Home dashboard"
+          >
+            <span className="hidden sm:inline">Normal</span>
+            <span className="sm:hidden">Home</span>
+            <ArrowRight className="w-3 h-3" />
+          </button>
+        </div>
+      </div>
+
+      {/* Warning banner if no pool is linked yet */}
+      {!goal && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50/90 p-3.5 flex items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <p className="text-xs text-amber-900 leading-snug">
+              Link a holiday Money Pool to <strong>{trip.name}</strong> so your balance deducts automatically.
+            </p>
+          </div>
+          <Button
+            size="sm"
+            onClick={() => navigate('/travel/trips')}
+            className="gap-1 text-xs bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl h-8 px-3 shrink-0"
+          >
+            <Link2 className="w-3.5 h-3.5" /> Link
+          </Button>
+        </div>
+      )}
+
+      {/* ═══ HERO CARD: TODAY'S BUDGET + QUICK ACTIONS ═══ */}
+      <div
+        className={`relative overflow-hidden rounded-3xl p-4 sm:p-6 text-white shadow-md ${
+          isTodayOver
+            ? 'bg-gradient-to-br from-amber-500 via-orange-500 to-amber-600'
+            : 'bg-gradient-to-br from-sky-500 via-sky-600 to-blue-600'
+        }`}
+      >
+        {/* Subtle single corner accent silhouette */}
+        <div className="pointer-events-none select-none absolute -top-6 -right-6 opacity-[0.12]">
+          {isWinterTheme ? (
+            <Snowflake className="w-36 h-36 sm:w-44 sm:h-44" />
+          ) : (
+            <Plane className="w-36 h-36 sm:w-44 sm:h-44 rotate-12" />
+          )}
+        </div>
+
+        <div className="relative z-10">
+          {/* Top Eyebrow Row */}
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <span className="text-[10px] sm:text-xs font-bold uppercase tracking-widest text-white/85 flex items-center gap-1.5">
+              <Sun className="w-3.5 h-3.5" /> Today's Holiday Budget
+            </span>
+            {goal && (
+              <span className="rounded-full bg-white/15 backdrop-blur-xs px-2.5 py-0.5 text-[10px] font-bold text-white/95 truncate max-w-[160px]">
+                Auto · {goal.name}
+              </span>
+            )}
           </div>
 
-          {/* Quick Actions */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Primary Figure */}
+          {goal ? (
+            <>
+              <div className="flex items-baseline gap-2 flex-wrap">
+                <span className="text-4xl sm:text-5xl font-black tabular-nums tracking-tight leading-none">
+                  {isTodayOver ? `−${fmt(Math.abs(stats.todayLeft))}` : fmt(stats.todayLeft)}
+                </span>
+                <span className="text-xs sm:text-sm font-semibold text-white/85">
+                  {isTodayOver ? 'over today’s pace' : 'left for today'}
+                </span>
+              </div>
+
+              {/* Clean Translucent Progress Bar */}
+              <div className="mt-3.5 space-y-1.5">
+                <div className="h-2 w-full rounded-full bg-white/25 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-white transition-all duration-300"
+                    style={{ width: `${Math.min(100, Math.max(0, stats.todayPctUsed))}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[11px] sm:text-xs text-white/85 font-medium tabular-nums gap-2">
+                  <span>
+                    Spent <strong className="text-white">{fmt(stats.spentToday)}</strong> of {fmt(stats.dailyBudgetForToday)}
+                  </span>
+                  <span className="shrink-0">
+                    {isPoolOver ? `−${fmt(stats.overspentAmount)} pool` : `${fmt(stats.poolRemaining)} left`}
+                  </span>
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="mt-1">
+              <div className="flex items-baseline gap-2 flex-wrap">
+                <span className="text-4xl sm:text-5xl font-black tabular-nums tracking-tight leading-none">
+                  {fmt(stats.spentToday)}
+                </span>
+                <span className="text-xs sm:text-sm font-semibold text-white/85">spent today</span>
+              </div>
+              <p className="text-xs text-white/80 mt-2">
+                {fmt(stats.totalSpent)} spent across this trip so far.
+              </p>
+            </div>
+          )}
+
+          {/* Thumb-Friendly Action Row */}
+          <div className="grid grid-cols-2 gap-2 mt-4 pt-3.5 border-t border-white/15">
             <LogTripExpenseDialog
               tripId={trip.id}
               tripName={trip.name}
               categories={categories}
               trigger={
-                <Button size="sm" className="flex-1 sm:flex-initial gap-1.5 bg-sky-500 hover:bg-sky-600 text-white font-bold shadow-xs h-9">
-                  <Plus className="w-3.5 h-3.5" /> Log Cash / Split
+                <Button
+                  size="sm"
+                  className={`w-full h-10 rounded-xl font-bold text-xs sm:text-sm gap-1.5 shadow-xs ${
+                    isTodayOver
+                      ? 'bg-white text-orange-600 hover:bg-orange-50'
+                      : 'bg-white text-sky-700 hover:bg-sky-50'
+                  }`}
+                >
+                  <Plus className="w-4 h-4 shrink-0" />
+                  <span className="truncate">Log Cash / Split</span>
                 </Button>
               }
             />
-            {goal && stashGoal && stashBalanceBase > 0 && (
+
+            {canTopUp ? (
               <Button
                 size="sm"
-                variant="outline"
+                type="button"
                 onClick={() => setTopUpOpen(true)}
-                className="flex-1 sm:flex-initial gap-1.5 bg-background/90 border-sky-200 text-sky-700 hover:bg-sky-50 font-semibold h-9"
+                className="w-full h-10 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 font-bold text-xs sm:text-sm gap-1.5 backdrop-blur-xs"
               >
-                <PiggyBank className="w-3.5 h-3.5" /> Top Up
+                <PiggyBank className="w-4 h-4 shrink-0" />
+                <span className="truncate">Top Up Pool</span>
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                type="button"
+                onClick={() => navigate('/travel/trips')}
+                className="w-full h-10 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 font-bold text-xs sm:text-sm gap-1.5 backdrop-blur-xs"
+              >
+                <Plane className="w-4 h-4 shrink-0" />
+                <span className="truncate">Trip Details</span>
               </Button>
             )}
           </div>
         </div>
+      </div>
 
-        {/* Warning banner if no pool is linked yet */}
-        {!goal && (
-          <Card className="border-amber-300 bg-amber-50/80 dark:bg-amber-950/30">
-            <CardContent className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2.5">
-                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                <p className="text-xs text-amber-900 dark:text-amber-200">
-                  No Money Pool is linked to <strong>{trip.name}</strong> yet — link your holiday pot so your balance deducts automatically!
-                </p>
-              </div>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => navigate('/travel/trips')}
-                className="gap-1.5 text-xs border-amber-400 text-amber-900 hover:bg-amber-100 shrink-0"
-              >
-                <Link2 className="w-3.5 h-3.5" /> Link Travel Pool
-              </Button>
-            </CardContent>
-          </Card>
-        )}
-
-        {/* HERO: Today's Spend (Fixed math — no double subtraction!) */}
-        <Card className={`border-2 bg-card/95 backdrop-blur-md shadow-sm ${isTodayOver ? 'border-amber-400/60' : 'border-sky-500/30'}`}>
-          <CardContent className="p-5 sm:p-7">
-            <div className="flex items-center justify-between mb-2">
-              <p className={`text-xs font-bold uppercase tracking-widest flex items-center gap-1.5 ${isTodayOver ? 'text-amber-600' : 'text-sky-600 dark:text-sky-400'}`}>
-                <Sun className="w-3.5 h-3.5" /> Today's Holiday Budget
-              </p>
-              <Badge variant="secondary" className="text-[10px] bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30 font-bold">
-                Day {stats.dayIndex}/{stats.totalDays}
-              </Badge>
-            </div>
-
-            {goal ? (
-              <>
-                <div className="flex items-baseline gap-2 mb-1 flex-wrap">
-                  <span className={`text-4xl sm:text-6xl font-black tabular-nums ${isTodayOver ? 'text-amber-600' : 'text-sky-600 dark:text-sky-400'}`}>
-                    {isTodayOver ? `−${fmt(Math.abs(stats.todayLeft))}` : fmt(stats.todayLeft)}
-                  </span>
-                  <span className="text-xs sm:text-sm font-semibold text-muted-foreground">
-                    {isTodayOver ? 'over today’s pace' : 'left for today'}
-                  </span>
-                </div>
-                <p className="text-xs sm:text-sm text-muted-foreground mb-3.5">
-                  Spent <strong className="text-foreground">{fmt(stats.spentToday)}</strong> of{' '}
-                  <strong className="text-foreground">{fmt(stats.dailyBudgetForToday)}</strong> today's target allowance
-                </p>
-                <Progress value={stats.todayPctUsed} className="h-2.5 bg-sky-500/20" />
-              </>
-            ) : (
-              <div>
-                <div className="flex items-baseline gap-2 mb-1">
-                  <span className="text-4xl sm:text-5xl font-black tabular-nums text-sky-600">
-                    {fmt(stats.spentToday)}
-                  </span>
-                  <span className="text-xs sm:text-sm font-semibold text-muted-foreground">spent today</span>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  {fmt(stats.totalSpent)} total spent on this trip so far.
-                </p>
+      {/* ═══ ROW 2: 4 COMPACT BENTO KPI CARDS (MATCHES FINANCEDASHBOARD) ═══ */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+        {/* 1. Pool Remaining */}
+        <div className="rounded-2xl border border-slate-200/90 bg-white dark:bg-card p-3.5 sm:p-4 shadow-2xs min-w-0 flex flex-col justify-between">
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block truncate">
+              Pool Left
+            </span>
+            <p
+              className={`text-xl sm:text-2xl font-black tabular-nums tracking-tight mt-1 truncate ${
+                isPoolOver ? 'text-amber-600' : 'text-slate-900 dark:text-foreground'
+              }`}
+            >
+              {goal
+                ? isPoolOver
+                  ? `−${fmt(stats.overspentAmount)}`
+                  : fmt(stats.poolRemaining)
+                : 'No Pool'}
+            </p>
+          </div>
+          <div className="mt-2.5 space-y-1.5">
+            {goal && (
+              <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all ${
+                    isPoolOver ? 'bg-amber-500' : 'bg-sky-500'
+                  }`}
+                  style={{ width: `${Math.min(100, Math.max(0, stats.pctUsed))}%` }}
+                />
               </div>
             )}
-          </CardContent>
-        </Card>
-
-        {/* Trip Pool Overview */}
-        <Card className="bg-card/95 backdrop-blur-md border-border/80">
-          <CardContent className="p-4 sm:p-6">
-            <div className="flex items-center justify-between mb-3 gap-2">
-              <p className="text-xs font-bold uppercase tracking-widest text-muted-foreground flex items-center gap-1.5">
-                <Wallet className="w-3.5 h-3.5 text-sky-500" /> Trip Pool Overview
-              </p>
-              {goal && (
-                <Badge variant="outline" className="text-[10px] border-sky-200 text-sky-700 bg-sky-50">
-                  {goal.name}
-                </Badge>
-              )}
-            </div>
-
-            <div className="flex items-baseline gap-2 mb-1 flex-wrap">
-              <span className={`text-3xl sm:text-4xl font-black tabular-nums ${isPoolOver ? 'text-amber-600' : 'text-foreground'}`}>
-                {isPoolOver ? `−${fmt(stats.overspentAmount)}` : fmt(stats.poolRemaining)}
-              </span>
-              <span className="text-xs sm:text-sm text-muted-foreground">
-                {isPoolOver
-                  ? `over your ${fmt(stats.totalFundedBudget)} pool`
-                  : `of ${fmt(stats.totalFundedBudget)} remaining`}
-              </span>
-            </div>
-
-            <p className="text-xs text-muted-foreground mb-3">
-              <strong className="text-foreground">{fmt(stats.totalSpent)}</strong> spent total
-              {stats.preTripSpent > 0 && (
-                <> ({fmt(stats.preTripSpent)} pre-trip · {fmt(stats.onTripSpent)} while away)</>
-              )}
-              {' '}· {stats.daysRemaining} day{stats.daysRemaining !== 1 ? 's' : ''} left
-            </p>
-            <Progress value={Math.min(100, stats.pctUsed)} className="h-2" />
-
-            {/* 4-metric Pacing Strip */}
-            <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <div className="rounded-xl border bg-muted/30 p-2.5 sm:p-3">
-                <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold">Daily Target</p>
-                <p className="text-base sm:text-lg font-bold tabular-nums mt-0.5">
-                  {fmt(stats.dailyBudgetEven)}
-                  <span className="text-[11px] text-muted-foreground font-normal">/d</span>
-                </p>
-              </div>
-              <div className="rounded-xl border bg-muted/30 p-2.5 sm:p-3">
-                <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold">Avg Burn</p>
-                <p className="text-base sm:text-lg font-bold tabular-nums text-sky-600 mt-0.5">
-                  {fmt(stats.dailyBurnRate)}
-                  <span className="text-[11px] text-muted-foreground font-normal">/d</span>
-                </p>
-              </div>
-              <div className="rounded-xl border bg-muted/30 p-2.5 sm:p-3">
-                <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold">
-                  {stats.pacingDelta > 0 ? 'Over Pace' : 'Under Pace'}
-                </p>
-                <p className={`text-base sm:text-lg font-bold tabular-nums mt-0.5 ${stats.pacingDelta > 0 ? 'text-orange-500' : 'text-emerald-600'}`}>
-                  {stats.pacingDelta > 0 ? '+' : '−'}{fmt(Math.abs(stats.pacingDelta))}
-                </p>
-              </div>
-              <div className="rounded-xl border bg-muted/30 p-2.5 sm:p-3">
-                <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold">Projected End</p>
-                <p className={`text-base sm:text-lg font-bold tabular-nums mt-0.5 ${stats.projectedTotalEnd > stats.totalFundedBudget && goal ? 'text-orange-500' : 'text-emerald-600'}`}>
-                  {fmt(stats.projectedTotalEnd)}
-                </p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Daily Breakdown Timeline (Tap a day to filter the feed!) */}
-        <Card className="bg-card/95 backdrop-blur-md border-border/80">
-          <CardContent className="p-4 sm:p-6">
-            <div className="flex items-center justify-between mb-3 sm:mb-4 gap-2 flex-wrap">
-              <p className="text-xs font-bold uppercase tracking-widest text-muted-foreground flex items-center gap-1.5">
-                <BarChart3 className="w-3.5 h-3.5 text-sky-500" /> Daily Burn Breakdown
-              </p>
-              <Badge variant="outline" className="text-[10px]">
-                Target {fmt(stats.dailyBudgetEven)}/day · Tap day to filter
-              </Badge>
-            </div>
-            <div className="space-y-1.5">
-              {stats.dailyBreakdown.map(d => {
-                const pct = stats.maxDaySpend > 0 ? (Math.max(0, d.spent) / stats.maxDaySpend) * 100 : 0;
-                const overBudget = d.spent > stats.dailyBudgetEven && stats.dailyBudgetEven > 0;
-                const isSelected = Boolean(selectedDayFilter && isSameDay(selectedDayFilter, d.date));
-                return (
-                  <button
-                    type="button"
-                    key={d.dayNum}
-                    onClick={() => setSelectedDayFilter(isSelected ? null : d.date)}
-                    className={`w-full flex items-center gap-2.5 sm:gap-3 py-1.5 px-2 rounded-xl transition-colors text-left cursor-pointer ${
-                      isSelected
-                        ? 'bg-sky-500/15 ring-1 ring-sky-500/40'
-                        : 'hover:bg-muted/40'
-                    } ${d.isFuture ? 'opacity-45' : ''}`}
-                  >
-                    <div className="w-16 sm:w-20 flex-shrink-0">
-                      <p className={`text-xs font-semibold ${d.isToday ? 'text-sky-600' : 'text-foreground'}`}>
-                        {format(d.date, 'EEE d')}
-                      </p>
-                      <p className="text-[10px] text-muted-foreground">Day {d.dayNum}</p>
-                    </div>
-                    <div className="flex-1 relative h-6 rounded-md bg-muted/40 overflow-hidden">
-                      <div
-                        className={`absolute inset-y-0 left-0 rounded-md transition-all ${
-                          overBudget ? 'bg-orange-500/60' : d.isToday ? 'bg-sky-500/60' : 'bg-emerald-500/50'
-                        }`}
-                        style={{ width: `${pct}%` }}
-                      />
-                      {stats.maxDaySpend > 0 && stats.dailyBudgetEven > 0 && (
-                        <div
-                          className="absolute inset-y-0 w-px bg-foreground/30"
-                          style={{ left: `${(stats.dailyBudgetEven / stats.maxDaySpend) * 100}%` }}
-                        />
-                      )}
-                    </div>
-                    <div className="w-20 sm:w-24 text-right flex-shrink-0">
-                      <p className={`text-xs sm:text-sm font-bold tabular-nums ${overBudget ? 'text-orange-600' : ''}`}>
-                        {d.isFuture && d.spent === 0 ? '—' : fmt(d.spent)}
-                      </p>
-                      {d.txCount > 0 && (
-                        <p className="text-[10px] text-muted-foreground">{d.txCount} tx</p>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Live Trip Spend Feed (NEW — full visibility & 1-tap exclude/link!) */}
-        <TripTransactionsList
-          trip={trip}
-          goal={goal}
-          tripTransactions={stats.tripTransactions}
-          allTransactions={transactions}
-          categories={categories}
-          baseCurrency={effectiveCurrency}
-          selectedDateFilter={selectedDayFilter}
-          onClearDateFilter={() => setSelectedDayFilter(null)}
-          className="bg-card/95 backdrop-blur-md border-border/80"
-        />
-
-        {/* Pie Chart Category Breakdown */}
-        <TripCategoryBreakdown
-          tripId={trip.id}
-          trip={trip}
-          transactions={transactions}
-          allTrips={trips}
-          categories={categories}
-          currency={effectiveCurrency}
-          className="bg-card/95 backdrop-blur-md border-border/80"
-        />
-
-        {/* Shortcuts (Mobile-friendly responsive grid) */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-          <Button variant="outline" size="sm" className="bg-card/90 h-9 text-xs font-semibold" onClick={() => navigate('/travel/trips')}>
-            Manage Trip & Checklist
-          </Button>
-          <Button variant="outline" size="sm" className="bg-card/90 h-9 text-xs font-semibold" onClick={() => navigate('/finance/transactions')}>
-            All Transactions
-          </Button>
-          <Button variant="outline" size="sm" className="bg-card/90 h-9 text-xs font-semibold" onClick={onExitToBudget}>
-            Standard Dashboard
-          </Button>
+            <span className="text-[10px] sm:text-[11px] font-semibold text-slate-500 block truncate tabular-nums">
+              {goal ? `of ${fmt(stats.totalFundedBudget)} funded` : 'Link pool to track'}
+            </span>
+          </div>
         </div>
+
+        {/* 2. Total Spent */}
+        <div className="rounded-2xl border border-slate-200/90 bg-white dark:bg-card p-3.5 sm:p-4 shadow-2xs min-w-0 flex flex-col justify-between">
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block truncate">
+              Total Spent
+            </span>
+            <p className="text-xl sm:text-2xl font-black tabular-nums tracking-tight text-slate-900 dark:text-foreground mt-1 truncate">
+              {fmt(stats.totalSpent)}
+            </p>
+          </div>
+          <div className="mt-2">
+            <span className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[10px] sm:text-[11px] font-semibold text-slate-600 max-w-full truncate tabular-nums">
+              {stats.preTripSpent > 0
+                ? `${fmt(stats.preTripSpent)} pre · ${fmt(stats.onTripSpent)} away`
+                : goal
+                  ? `${Math.round(stats.pctUsed)}% of pool used`
+                  : `${stats.tripTransactions.length} transactions`}
+            </span>
+          </div>
+        </div>
+
+        {/* 3. Daily Burn vs Target */}
+        <div className="rounded-2xl border border-slate-200/90 bg-white dark:bg-card p-3.5 sm:p-4 shadow-2xs min-w-0 flex flex-col justify-between">
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block truncate">
+              Daily Burn
+            </span>
+            <p className="text-xl sm:text-2xl font-black tabular-nums tracking-tight text-sky-600 mt-1 truncate">
+              {fmt(stats.dailyBurnRate)}
+              <span className="text-xs font-semibold text-slate-400">/d</span>
+            </p>
+          </div>
+          <div className="mt-2">
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] sm:text-[11px] font-bold max-w-full truncate tabular-nums ${
+                stats.pacingDelta > 0 && goal
+                  ? 'bg-amber-100 text-amber-800'
+                  : 'bg-emerald-50 text-emerald-700'
+              }`}
+            >
+              {goal ? `Target ${fmt(stats.dailyBudgetEven)}/d` : `${stats.dayIndex}d elapsed`}
+            </span>
+          </div>
+        </div>
+
+        {/* 4. Projected End */}
+        <div className="rounded-2xl border border-slate-200/90 bg-white dark:bg-card p-3.5 sm:p-4 shadow-2xs min-w-0 flex flex-col justify-between">
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block truncate">
+              Projected End
+            </span>
+            <p className="text-xl sm:text-2xl font-black tabular-nums tracking-tight text-slate-900 dark:text-foreground mt-1 truncate">
+              {fmt(stats.projectedTotalEnd)}
+            </p>
+          </div>
+          <div className="mt-2">
+            {goal ? (
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] sm:text-[11px] font-bold max-w-full truncate tabular-nums ${
+                  projectedDiff > 0
+                    ? 'bg-amber-100 text-amber-800'
+                    : 'bg-emerald-50 text-emerald-700'
+                }`}
+              >
+                {projectedDiff > 0 ? (
+                  <>
+                    <TrendingUp className="w-3 h-3 shrink-0" /> Over {fmt(projectedDiff)}
+                  </>
+                ) : (
+                  <>
+                    <TrendingDown className="w-3 h-3 shrink-0" /> Under {fmt(Math.abs(projectedDiff))}
+                  </>
+                )}
+              </span>
+            ) : (
+              <span className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
+                At current pace
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* ═══ ROW 3: DAILY BURN BREAKDOWN (TAP A DAY TO FILTER) ═══ */}
+      <Card className="rounded-2xl border-slate-200/90 bg-white dark:bg-card shadow-2xs">
+        <CardContent className="p-4 sm:p-5">
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <p className="text-[11px] font-bold uppercase tracking-widest text-slate-500 flex items-center gap-1.5">
+              <BarChart3 className="w-3.5 h-3.5 text-sky-500" /> Daily Burn
+            </p>
+            {stats.dailyBudgetEven > 0 && (
+              <Badge variant="outline" className="text-[10px] border-sky-200 text-sky-700 bg-sky-50/70 tabular-nums">
+                Target {fmt(stats.dailyBudgetEven)}/d
+              </Badge>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <p className="text-[11px] text-slate-400">
+              Tap a day to filter the spend feed below
+            </p>
+            {selectedDayFilter && (
+              <button
+                type="button"
+                onClick={() => setSelectedDayFilter(null)}
+                className="inline-flex items-center gap-1 rounded-full bg-sky-100 text-sky-800 px-2 py-0.5 text-[10px] font-bold hover:bg-sky-200 transition-colors cursor-pointer"
+              >
+                {format(selectedDayFilter, 'EEE d')} <X className="w-2.5 h-2.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-1">
+            {visibleDays.map(d => {
+              const pct = stats.maxDaySpend > 0 ? (Math.max(0, d.spent) / stats.maxDaySpend) * 100 : 0;
+              const overBudget = d.spent > stats.dailyBudgetEven && stats.dailyBudgetEven > 0;
+              const isSelected = Boolean(selectedDayFilter && isSameDay(selectedDayFilter, d.date));
+              return (
+                <button
+                  type="button"
+                  key={d.dayNum}
+                  onClick={() => setSelectedDayFilter(isSelected ? null : d.date)}
+                  className={`w-full flex items-center gap-2 sm:gap-3 py-1.5 px-2 rounded-xl transition-colors text-left cursor-pointer active:scale-[0.99] ${
+                    isSelected
+                      ? 'bg-sky-50 ring-1 ring-sky-400/60'
+                      : d.isToday
+                        ? 'bg-sky-50/50 hover:bg-sky-50'
+                        : 'hover:bg-slate-50'
+                  } ${d.isFuture && d.spent === 0 ? 'opacity-45' : ''}`}
+                >
+                  <div className="w-14 sm:w-20 flex-shrink-0">
+                    <p className={`text-xs font-bold leading-tight ${d.isToday ? 'text-sky-600' : 'text-slate-800 dark:text-foreground'}`}>
+                      {format(d.date, 'EEE d')}
+                    </p>
+                    <p className="text-[10px] text-slate-400 leading-tight mt-0.5">
+                      {d.isToday ? 'Today' : `Day ${d.dayNum}`}
+                    </p>
+                  </div>
+
+                  <div className="flex-1 relative h-6 sm:h-7 rounded-lg bg-slate-100 dark:bg-muted/40 overflow-hidden">
+                    <div
+                      className={`absolute inset-y-0 left-0 rounded-lg transition-all ${
+                        overBudget
+                          ? 'bg-amber-400/80'
+                          : d.isToday
+                            ? 'bg-sky-500/80'
+                            : 'bg-emerald-400/75'
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                    {stats.maxDaySpend > 0 && stats.dailyBudgetEven > 0 && (
+                      <div
+                        className="absolute inset-y-0 w-0.5 bg-slate-500/35"
+                        style={{ left: `${Math.min(100, (stats.dailyBudgetEven / stats.maxDaySpend) * 100)}%` }}
+                      />
+                    )}
+                  </div>
+
+                  <div className="w-16 sm:w-20 text-right flex-shrink-0">
+                    <p className={`text-xs sm:text-sm font-bold tabular-nums leading-tight ${overBudget ? 'text-amber-600' : 'text-slate-900 dark:text-foreground'}`}>
+                      {d.isFuture && d.spent === 0 ? '—' : fmt(d.spent)}
+                    </p>
+                    {d.txCount > 0 && (
+                      <p className="text-[10px] text-slate-400 leading-tight mt-0.5">
+                        {d.txCount} tx
+                      </p>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {stats.dailyBreakdown.length > 8 && (
+            <button
+              type="button"
+              onClick={() => setShowAllDays(v => !v)}
+              className="mt-2.5 w-full py-1.5 rounded-xl text-[11px] font-bold text-sky-600 hover:bg-sky-50 transition-colors inline-flex items-center justify-center gap-1 cursor-pointer"
+            >
+              {showAllDays ? (
+                <>
+                  Show fewer days <ChevronUp className="w-3.5 h-3.5" />
+                </>
+              ) : (
+                <>
+                  Show all {stats.dailyBreakdown.length} days <ChevronDown className="w-3.5 h-3.5" />
+                </>
+              )}
+            </button>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* ═══ ROW 4: LIVE TRIP SPEND FEED ═══ */}
+      <TripTransactionsList
+        trip={trip}
+        goal={goal}
+        tripTransactions={stats.tripTransactions}
+        allTransactions={transactions}
+        categories={categories}
+        baseCurrency={effectiveCurrency}
+        selectedDateFilter={selectedDayFilter}
+        onClearDateFilter={() => setSelectedDayFilter(null)}
+        className="rounded-2xl border-slate-200/90 bg-white dark:bg-card shadow-2xs"
+      />
+
+      {/* ═══ ROW 5: CATEGORY BREAKDOWN ═══ */}
+      <TripCategoryBreakdown
+        tripId={trip.id}
+        trip={trip}
+        transactions={transactions}
+        allTrips={trips}
+        categories={categories}
+        currency={effectiveCurrency}
+        className="rounded-2xl border-slate-200/90 bg-white dark:bg-card shadow-2xs"
+      />
+
+      {/* ═══ COMPACT BOTTOM SHORTCUT STRIP ═══ */}
+      <div className="grid grid-cols-3 gap-2">
+        <button
+          type="button"
+          onClick={() => navigate('/travel/trips')}
+          className="rounded-2xl border border-slate-200/90 bg-white dark:bg-card py-2.5 px-2 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold text-slate-700 hover:bg-slate-50 active:scale-95 transition-all shadow-2xs cursor-pointer"
+        >
+          <Plane className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+          <span className="truncate">Trip Plan</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate('/finance/transactions')}
+          className="rounded-2xl border border-slate-200/90 bg-white dark:bg-card py-2.5 px-2 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold text-slate-700 hover:bg-slate-50 active:scale-95 transition-all shadow-2xs cursor-pointer"
+        >
+          <Receipt className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+          <span className="truncate">All Activity</span>
+        </button>
+        <button
+          type="button"
+          onClick={onExitToBudget}
+          className="rounded-2xl border border-slate-200/90 bg-white dark:bg-card py-2.5 px-2 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold text-slate-700 hover:bg-slate-50 active:scale-95 transition-all shadow-2xs cursor-pointer"
+        >
+          <LayoutDashboard className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+          <span className="truncate">Normal Home</span>
+        </button>
       </div>
 
       {/* Quick Top-Up Pool Dialog */}
@@ -554,7 +689,7 @@ export function TravelHome({ trip, goal, transactions, categories = [], onExitTo
                   size="sm"
                   disabled={preset > stashBalanceBase}
                   onClick={() => setTopUpAmount(String(preset))}
-                  className="flex-1 text-xs"
+                  className="flex-1 text-xs rounded-xl"
                 >
                   +{fmt(preset)}
                 </Button>
@@ -563,7 +698,7 @@ export function TravelHome({ trip, goal, transactions, categories = [], onExitTo
             <Button
               onClick={handleTopUpFromStash}
               disabled={toppingUp || !topUpAmount}
-              className="w-full bg-sky-600 hover:bg-sky-700 text-white font-bold"
+              className="w-full h-10 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold"
             >
               {toppingUp ? 'Moving…' : 'Move to Holiday Pool'}
             </Button>

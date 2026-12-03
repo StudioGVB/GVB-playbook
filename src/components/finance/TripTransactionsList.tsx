@@ -177,70 +177,73 @@ export function TripTransactionsList({
 
   return (
     <Card className={className}>
-      <CardContent className="p-4 sm:p-6 space-y-4">
+      <CardContent className="p-4 sm:p-5 space-y-3.5">
         {/* Header */}
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-2 min-w-0">
-            <Receipt className="w-4 h-4 text-sky-500 shrink-0" />
-            <p className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
-              Trip Spend Feed
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Receipt className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+            <p className="text-[11px] font-bold uppercase tracking-widest text-slate-500 truncate">
+              Trip Spend
             </p>
-            <Badge variant="secondary" className="text-[10px] bg-sky-500/10 text-sky-700 dark:text-sky-300">
-              {visibleTxs.length} {visibleTxs.length === 1 ? 'item' : 'items'}
+            <Badge variant="secondary" className="text-[10px] px-1.5 py-0 bg-sky-500/10 text-sky-700 dark:text-sky-300 shrink-0">
+              {visibleTxs.length}
             </Badge>
           </div>
 
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {selectedDateFilter && onClearDateFilter && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={onClearDateFilter}
-                className="h-7 px-2.5 text-[11px] gap-1 bg-sky-100 text-sky-800 hover:bg-sky-200"
-              >
-                <Calendar className="w-3 h-3" />
-                {format(selectedDateFilter, 'EEE d MMM')}
-                <X className="w-3 h-3 ml-0.5" />
-              </Button>
-            )}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setLinkDialogOpen(true)}
-              className="h-7 px-2.5 text-[11px] gap-1 border-sky-200 text-sky-700 hover:bg-sky-50"
-            >
-              <Plus className="w-3 h-3" /> Link Booking
-            </Button>
-          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setLinkDialogOpen(true)}
+            className="h-7 px-2.5 text-[11px] font-semibold gap-1 rounded-xl border-sky-200 text-sky-700 hover:bg-sky-50 shrink-0"
+          >
+            <Plus className="w-3 h-3" /> Link Booking
+          </Button>
         </div>
+
+        {/* Active day filter pill (clean separate bar when filtering) */}
+        {selectedDateFilter && onClearDateFilter && (
+          <div className="flex items-center justify-between rounded-xl bg-sky-50 border border-sky-200/70 px-3 py-1.5">
+            <span className="text-[11px] font-semibold text-sky-800 flex items-center gap-1.5">
+              <Calendar className="w-3 h-3 text-sky-600" />
+              Filtered: {format(selectedDateFilter, 'EEE d MMM')}
+            </span>
+            <button
+              type="button"
+              onClick={onClearDateFilter}
+              className="text-[11px] font-bold text-sky-700 hover:text-sky-900 inline-flex items-center gap-0.5 cursor-pointer"
+            >
+              Clear <X className="w-3 h-3" />
+            </button>
+          </div>
+        )}
 
         {/* Feed body */}
         {visibleTxs.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-border p-6 text-center space-y-1.5">
-            <Plane className="w-6 h-6 text-muted-foreground/40 mx-auto" />
-            <p className="text-xs font-medium text-muted-foreground">
+          <div className="rounded-xl border border-dashed border-slate-200 p-5 text-center space-y-1">
+            <Plane className="w-5 h-5 text-slate-300 mx-auto" />
+            <p className="text-xs font-semibold text-slate-600">
               {selectedDateFilter
-                ? `No trip spend recorded on ${format(selectedDateFilter, 'EEE d MMM')}.`
-                : 'No card transactions recorded during this trip yet.'}
+                ? `No trip spend on ${format(selectedDateFilter, 'EEE d MMM')}.`
+                : 'No card transactions recorded yet.'}
             </p>
-            <p className="text-[11px] text-muted-foreground/80">
-              Card spending during your trip dates deducts automatically once synced, or tap "Link Booking" for pre-trip flights & hotels.
+            <p className="text-[11px] text-slate-400">
+              Card spend during your trip deducts automatically once synced, or tap "Link Booking" for pre-trip bookings.
             </p>
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-3.5">
             {grouped.map(group => (
-              <div key={group.key} className="space-y-1.5">
-                <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-muted/50 text-[11px] font-semibold">
-                  <span className={group.isPreTrip ? 'text-indigo-600 dark:text-indigo-400' : 'text-foreground/80'}>
+              <div key={group.key} className="space-y-1">
+                <div className="flex items-center justify-between px-2.5 py-1 rounded-lg bg-slate-100/80 dark:bg-muted/50 text-[11px] font-semibold">
+                  <span className={group.isPreTrip ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-600 dark:text-foreground/80'}>
                     {group.label}
                   </span>
-                  <span className="tabular-nums font-bold text-foreground">
+                  <span className="tabular-nums font-bold text-slate-900 dark:text-foreground">
                     {fmt(group.total)}
                   </span>
                 </div>
 
-                <div className="divide-y divide-border/50">
+                <div className="divide-y divide-slate-100 dark:divide-border/50">
                   {group.txs.map(tx => {
                     const cat = tx.category_id ? catMap.get(tx.category_id) : null;
                     const isRefund = tx.amount > 0 && Boolean((tx as any).is_refund);
@@ -253,61 +256,59 @@ export function TripTransactionsList({
                     return (
                       <div
                         key={tx.id}
-                        className="flex items-center justify-between gap-2.5 py-2.5 px-1.5 hover:bg-muted/30 rounded-lg transition-colors"
+                        className="flex items-center justify-between gap-2 py-2.5 px-1 hover:bg-slate-50/80 dark:hover:bg-muted/30 rounded-xl transition-colors"
                       >
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <p className="text-xs sm:text-sm font-semibold text-foreground truncate">
-                              {tx.description}
-                            </p>
-                            {isRefund && (
-                              <Badge variant="secondary" className="text-[9px] px-1.5 py-0 bg-emerald-100 text-emerald-700">
-                                <Undo2 className="w-2.5 h-2.5 mr-0.5" /> Refund
-                              </Badge>
-                            )}
-                            {isSettled ? (
-                              <Badge variant="secondary" className="text-[9px] px-1.5 py-0 bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                <Check className="w-2.5 h-2.5 mr-0.5" /> Settled
-                              </Badge>
-                            ) : isExplicitTag ? (
-                              <Badge variant="outline" className="text-[9px] px-1.5 py-0 border-sky-200 text-sky-700">
-                                Tagged
-                              </Badge>
-                            ) : (
-                              <Badge variant="outline" className="text-[9px] px-1.5 py-0 border-slate-200 text-slate-500">
-                                Auto
-                              </Badge>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-2 mt-0.5 text-[11px] text-muted-foreground">
+                          {/* Line 1: Clean single-line merchant/description */}
+                          <p className="text-[13px] sm:text-sm font-semibold text-slate-900 dark:text-foreground truncate">
+                            {tx.description}
+                          </p>
+
+                          {/* Line 2: Category + compact status pill */}
+                          <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-slate-500 min-w-0">
                             {cat && (
-                              <span className="inline-flex items-center gap-1">
+                              <span className="inline-flex items-center gap-1 truncate max-w-[130px]">
                                 {cat.color && (
                                   <span
-                                    className="w-2 h-2 rounded-full"
+                                    className="w-2 h-2 rounded-full shrink-0"
                                     style={{ backgroundColor: cat.color }}
                                   />
                                 )}
-                                {cat.name}
+                                <span className="truncate">{cat.name}</span>
                               </span>
                             )}
-                            {tx.merchant && tx.merchant !== tx.description && (
-                              <span className="truncate">· {tx.merchant}</span>
+                            {isRefund && (
+                              <span className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0 text-[9px] font-bold bg-emerald-100 text-emerald-700 shrink-0">
+                                <Undo2 className="w-2.5 h-2.5" /> Refund
+                              </span>
+                            )}
+                            {isSettled ? (
+                              <span className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0 text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80 shrink-0">
+                                <Check className="w-2.5 h-2.5" /> Settled
+                              </span>
+                            ) : isExplicitTag ? (
+                              <span className="inline-flex items-center rounded-full px-1.5 py-0 text-[9px] font-semibold border border-sky-200 text-sky-700 bg-sky-50/70 shrink-0">
+                                Tagged
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center rounded-full px-1.5 py-0 text-[9px] font-medium bg-slate-100 text-slate-500 shrink-0">
+                                Auto
+                              </span>
                             )}
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <div className="text-right">
                             <p
-                              className={`text-xs sm:text-sm font-bold tabular-nums ${
-                                isRefund ? 'text-emerald-600' : 'text-foreground'
+                              className={`text-[13px] sm:text-sm font-bold tabular-nums leading-tight ${
+                                isRefund ? 'text-emerald-600' : 'text-slate-900 dark:text-foreground'
                               }`}
                             >
                               {isRefund ? `+${fmt(amtBase)}` : fmt(amtBase)}
                             </p>
                             {showNative && (
-                              <p className="text-[10px] text-muted-foreground tabular-nums">
+                              <p className="text-[10px] text-slate-400 tabular-nums leading-tight mt-0.5">
                                 {formatCurrency(Math.abs(tx.amount), cur)} {cur}
                               </p>
                             )}
@@ -318,7 +319,7 @@ export function TripTransactionsList({
                             size="icon"
                             disabled={busyTxId === tx.id}
                             onClick={() => handleExcludeFromTrip(tx)}
-                            className="h-7 w-7 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 shrink-0"
+                            className="h-8 w-8 rounded-xl text-slate-400 hover:text-destructive hover:bg-destructive/10 shrink-0"
                             title="Not holiday spend (move back to normal budget)"
                           >
                             <Ban className="w-3.5 h-3.5" />
