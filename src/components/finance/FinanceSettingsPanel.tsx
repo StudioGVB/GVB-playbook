@@ -950,188 +950,72 @@ export default function FinanceSettingsPanel({ finance }: Props) {
                   </div>
                   <div>
                     <CardTitle className="text-base font-bold text-slate-900">
-                      Emergency Fund Target & Growth Ladder
+                      Emergency Reserve Target
                     </CardTitle>
                     <p className="text-xs text-muted-foreground">
-                      Build up to 6+ months in stages so short-term saving pots stay achievable today.
+                      10% of Gamma Salary + any extra unallocated cash automatically stays in your Emergency Reserve.
                     </p>
                   </div>
                 </div>
                 <Badge variant="outline" className="bg-emerald-50 text-emerald-800 border-emerald-200 font-bold px-2.5 py-1 text-xs">
-                  Stage {ladderState.activeMonths} of {ladderState.targetMonths} Months
+                  Goal: {targetMonths || '6'} Months
                 </Badge>
               </div>
             </CardHeader>
-            <CardContent className="space-y-6 pt-5">
-              {/* Dual Target Inputs */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-4 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <Label className="font-bold text-slate-800 text-xs uppercase tracking-wider flex items-center gap-1.5">
-                      <Shield className="w-3.5 h-3.5 text-blue-600" />
-                      Active Safety Floor (Today)
-                    </Label>
-                    <Badge variant="secondary" className="bg-blue-100 text-blue-800 text-[10px] font-semibold">
-                      Active Floor
-                    </Badge>
-                  </div>
-                  <div className="flex items-center gap-2 pt-1">
-                    <Input
-                      type="number"
-                      min="1"
-                      max="12"
-                      value={emergencyMonths}
-                      onChange={e => setEmergencyMonths(e.target.value)}
-                      className="w-24 font-bold text-base bg-white"
-                    />
-                    <span className="text-sm text-slate-600 font-semibold">months ({fmtCurrency(ladderState.currentFloor)})</span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 leading-relaxed">
-                    Actively reserves cash before goal pots receive funds. Keeping this at {emergencyMonths} months prevents holiday pots from going red.
-                  </p>
-                </div>
-
-                <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-4 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <Label className="font-bold text-slate-800 text-xs uppercase tracking-wider flex items-center gap-1.5">
-                      <Target className="w-3.5 h-3.5 text-emerald-600" />
-                      North Star Target Goal
-                    </Label>
-                    <Badge variant="secondary" className="bg-emerald-100 text-emerald-800 text-[10px] font-semibold">
-                      Ultimate Goal
-                    </Badge>
-                  </div>
-                  <div className="flex items-center gap-2 pt-1">
-                    <Input
-                      type="number"
-                      min={Math.max(1, parseInt(emergencyMonths) || 1)}
-                      max="24"
-                      value={targetMonths}
-                      onChange={e => setTargetMonths(e.target.value)}
-                      className="w-24 font-bold text-base bg-white"
-                    />
-                    <span className="text-sm text-slate-600 font-semibold">months ({fmtCurrency(ladderState.ultimateFloor)})</span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 leading-relaxed">
-                    Your ultimate security cushion. Once short-term pots finish, freed cashflow will step you up to this milestone.
-                  </p>
-                </div>
-              </div>
-
-              {/* Visual Milestone Stepper */}
-              <div className="space-y-2.5 bg-slate-50/60 rounded-2xl p-4 border border-slate-200/60">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                    <Milestone className="w-3.5 h-3.5 text-slate-500" />
-                    Expansion Milestones
-                  </span>
-                  <span className="text-xs font-bold text-emerald-700">
-                    {ladderState.progressPercent.toFixed(0)}% towards {ladderState.targetMonths}-month goal
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 pt-1">
-                  {ladderState.milestones.map((m) => {
-                    const isAchieved = m.status === 'achieved';
-                    const isActive = m.status === 'active_floor';
-                    const isNext = m.status === 'next_milestone';
-                    const isTarget = m.status === 'ultimate_target';
-
-                    let borderStyle = 'border-slate-200 bg-white text-slate-400';
-                    if (isAchieved) borderStyle = 'border-emerald-200 bg-emerald-50 text-emerald-800';
-                    if (isActive) borderStyle = 'border-blue-400 bg-blue-50 text-blue-900 shadow-xs ring-1 ring-blue-300';
-                    if (isNext) borderStyle = 'border-amber-300 bg-amber-50 text-amber-900 ring-1 ring-amber-200';
-                    if (isTarget && !isNext && !isActive) borderStyle = 'border-purple-200 bg-purple-50/60 text-purple-900';
-
-                    return (
-                      <div
-                        key={m.month}
-                        className={`rounded-xl border p-2 flex flex-col justify-between text-left transition-all ${borderStyle}`}
-                      >
-                        <div className="flex items-center justify-between text-[10px] font-bold">
-                          <span>{m.month} Mo</span>
-                          {isAchieved && <Check className="w-3 h-3 text-emerald-600" />}
-                          {isActive && <Shield className="w-3 h-3 text-blue-600" />}
-                          {isNext && <Sparkles className="w-3 h-3 text-amber-600" />}
-                        </div>
-                        <div className="mt-1 text-xs font-extrabold font-display">
-                          {fmtCurrency(m.amount)}
-                        </div>
-                        <div className="text-[9px] uppercase font-semibold tracking-tight mt-0.5 opacity-80">
-                          {isAchieved && 'Achieved'}
-                          {isActive && 'Active Floor'}
-                          {isNext && 'Next Step'}
-                          {isTarget && !isActive && !isNext && 'Goal'}
-                          {!isAchieved && !isActive && !isNext && !isTarget && 'Upcoming'}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Next Milestone Advisor Card */}
-              {ladderState.nextMonth && (
-                <div className={`rounded-2xl border p-4 transition-all ${
-                  ladderState.canAffordNextMonthNow
-                    ? 'bg-emerald-50/70 border-emerald-200'
-                    : 'bg-amber-50/70 border-amber-200'
-                }`}>
-                  <div className="flex items-start justify-between gap-3 flex-wrap">
-                    <div className="space-y-1 max-w-xl">
-                      <div className="flex items-center gap-2">
-                        {ladderState.canAffordNextMonthNow ? (
-                          <Sparkles className="w-4 h-4 text-emerald-600" />
-                        ) : (
-                          <Lock className="w-4 h-4 text-amber-600" />
-                        )}
-                        <h4 className="text-sm font-bold text-slate-900">
-                          Next Step: Month {ladderState.nextMonth} ({fmtCurrency(ladderState.additionalCostForNextMonth)} needed)
-                        </h4>
-                      </div>
-                      {ladderState.isBlockedByActivePots ? (
-                        <p className="text-xs text-slate-600 leading-relaxed">
-                          You currently have <strong>{ladderState.activeCompetingPots.length} active savings pot{ladderState.activeCompetingPots.length > 1 ? 's' : ''}</strong>
-                          {ladderState.activeCompetingPots.length > 0 && ` (${ladderState.activeCompetingPots.map(p => p.name).slice(0, 3).join(', ')})`} requiring ~<strong>{fmtCurrency(ladderState.totalWeeklyCommittedToPots)}/wk</strong>.
-                          Stepping to {ladderState.nextMonth} months is safely scheduled for once these pots finish
-                          {ladderState.projectedUnlockDate ? ` (projected ~${ladderState.projectedUnlockDate})` : ''} so you don't compromise your holiday budget today.
-                        </p>
-                      ) : ladderState.canAffordNextMonthNow ? (
-                        <p className="text-xs text-emerald-800 leading-relaxed font-medium">
-                          You have sufficient unallocated liquid cash ({fmtCurrency(ladderState.unallocatedCash)}) to advance your emergency floor to {ladderState.nextMonth} months right now without putting any of your goals in deficit!
-                        </p>
-                      ) : (
-                        <p className="text-xs text-slate-600 leading-relaxed">
-                          Funding Month {ladderState.nextMonth} requires {fmtCurrency(ladderState.shortfallForNextMonth)} more cushion. Once your ongoing pots complete, surplus cash will fund this step.
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Button
-                        size="sm"
-                        variant={ladderState.canAffordNextMonthNow ? "default" : "outline"}
-                        onClick={handleLevelUpOneMonth}
-                        className={`font-bold text-xs gap-1.5 ${
-                          ladderState.canAffordNextMonthNow
-                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                            : 'border-amber-300 bg-white hover:bg-amber-50 text-amber-900'
+            <CardContent className="space-y-4 pt-5">
+              <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-4 space-y-3">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <Label className="font-bold text-slate-800 text-xs uppercase tracking-wider flex items-center gap-1.5">
+                    <Target className="w-3.5 h-3.5 text-emerald-600" />
+                    Safety Cushion Goal (Months of Survival)
+                  </Label>
+                  <div className="flex items-center gap-1.5">
+                    {['3', '6', '9', '12'].map(m => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => {
+                          setTargetMonths(m);
+                          setEmergencyMonths(m);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                          String(targetMonths) === m
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                         }`}
                       >
-                        <ArrowUpRight className="w-3.5 h-3.5" />
-                        Level Up to {ladderState.nextMonth} Mo
-                      </Button>
-                    </div>
+                        {m} mo
+                      </button>
+                    ))}
                   </div>
                 </div>
-              )}
+                <div className="flex items-center gap-2.5">
+                  <Input
+                    type="number"
+                    min="1"
+                    max="24"
+                    value={targetMonths}
+                    onChange={e => {
+                      setTargetMonths(e.target.value);
+                      setEmergencyMonths(e.target.value);
+                    }}
+                    className="w-24 font-bold text-base bg-white"
+                  />
+                  <span className="text-sm text-slate-700 font-semibold">
+                    months ({fmtCurrency((parseInt(targetMonths) || 6) * monthlySurvivalCost * 1.2)})
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  Your Emergency Reserve is uncapped — all extra unallocated cash stays in your safety reserve rather than spilling into Savings Stash.
+                </p>
+              </div>
 
               <div className="flex items-center justify-between pt-1">
                 <p className="text-[11px] text-muted-foreground">
                   Survival cost basis: {fmtCurrency(monthlySurvivalCost)}/mo × 1.2 safety multiplier
                 </p>
                 <Button onClick={handleSaveEmergencyMonths} size="sm" className="font-bold">
-                  Save Targets & Ladder
+                  Save Target
                 </Button>
               </div>
             </CardContent>

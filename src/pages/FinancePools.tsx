@@ -156,7 +156,7 @@ export default function FinancePoolsPage() {
   // Archive / Remove Pool modal & archived section state
   const [removeModalGoal, setRemoveModalGoal] = useState<typeof finance.goals[0] | null>(null);
   const [removeModalActionMode, setRemoveModalActionMode] = useState<'archive' | 'delete'>('archive');
-  const [removeSweepRemaining, setRemoveSweepRemaining] = useState<'stash' | 'unallocated'>('stash');
+  const [removeSweepRemaining, setRemoveSweepRemaining] = useState<'stash' | 'unallocated'>('unallocated');
   const [removePoolBusy, setRemovePoolBusy] = useState(false);
   const [archivedSectionOpen, setArchivedSectionOpen] = useState(false);
 
@@ -1015,7 +1015,6 @@ export default function FinancePoolsPage() {
       id: emId,
       label: 'Emergency Reserve (10% Gamma)',
       available: emAvailable,
-      cap: emergencyFloor,
     });
 
     finance.goals.forEach(g => {
@@ -1291,8 +1290,7 @@ export default function FinancePoolsPage() {
       toast.error('Savings and Savings Stash are permanent core pots and cannot be archived or deleted');
       return;
     }
-    const stashExists = finance.goals.some(isSystemStashGoal);
-    setRemoveSweepRemaining(stashExists ? 'stash' : 'unallocated');
+    setRemoveSweepRemaining('unallocated');
     setRemoveModalActionMode(mode);
     setRemoveModalGoal(target);
   };
@@ -1324,7 +1322,7 @@ export default function FinancePoolsPage() {
         }
       }
 
-      // 2. If there is remaining unspent balance, optionally sweep it into Savings Stash
+      // 2. If there is remaining unspent balance, keep in Emergency Reserve by default (or optionally sweep to Stash)
       const effectiveRemainingBase = tripInfo
         ? Math.max(0, tripInfo.remainingBase)
         : Math.max(0, finance.convertToBase(goal.assigned_amount || 0, goal.currency));
@@ -1338,10 +1336,10 @@ export default function FinancePoolsPage() {
           await finance.updateGoal(stashGoal.id, {
             assigned_amount: Math.round(((stashGoal.assigned_amount || 0) + addNative) * 100) / 100,
           } as any);
-          sweptMsg = ` (${fmt(effectiveRemainingBase)} swept → ${stashGoal.name})`;
+          sweptMsg = ` (${fmt(effectiveRemainingBase)} moved → ${stashGoal.name})`;
         }
       } else if (effectiveRemainingBase > 0.01) {
-        sweptMsg = ` (${fmt(effectiveRemainingBase)} released back to unallocated cash)`;
+        sweptMsg = ` (${fmt(effectiveRemainingBase)} kept in Emergency Reserve)`;
       }
 
       // 3. Archive the pool (preserves goal_id, all linked expenses, and trip link)
@@ -1537,13 +1535,19 @@ export default function FinancePoolsPage() {
     const destGoal = !isVirtualPool(moveTo) ? finance.goals.find(g => g.id === moveTo) : null;
 
     if (!bypassCapCheck) {
-      if (destGoal) {
+      const isEmergencyDest =
+        moveTo === EMERGENCY_VIRTUAL ||
+        Boolean(destGoal && ((destGoal as any).is_emergency || destGoal.name.toLowerCase().includes('emergency')));
+      const isStashDest = Boolean(destGoal && isSystemStashGoal(destGoal));
+
+      // Emergency Reserve and Savings Stash are uncapped — save as aggressively as you want without artificial ceilings
+      if (destGoal && !isEmergencyDest && !isStashDest) {
         const deltaNative = toGoalCurrency(val, destGoal.currency);
         const currentAssignedNative = destGoal.assigned_amount || 0;
         const newAssignedNative = currentAssignedNative + deltaNative;
         const targetNative = destGoal.target_amount || 0;
 
-        if (newAssignedNative > targetNative + 0.001) {
+        if (targetNative > 0 && newAssignedNative > targetNative + 0.001) {
           const calculatedNewTarget = Math.round(newAssignedNative * 100) / 100;
           setCapOverflowData({
             goalId: destGoal.id,
@@ -1552,26 +1556,6 @@ export default function FinancePoolsPage() {
             currentAssignedNative,
             currentTargetNative: targetNative,
             deltaNative,
-            newTargetNative: calculatedNewTarget,
-            moveValBase: val,
-            sourceLabel: source?.label || '',
-          });
-          setCustomNewTarget(String(calculatedNewTarget));
-          setCapOverflowOpen(true);
-          return;
-        }
-      } else if (moveTo === EMERGENCY_VIRTUAL || (emergencyGoal && moveTo === emergencyGoal.id)) {
-        const currentEmAssigned = emergencyGoal ? (emergencyGoal.assigned_amount || 0) : currentEmergencyFunded;
-        if (currentEmAssigned + val > emergencyFloor + 0.001) {
-          const calculatedNewTarget = Math.round((currentEmAssigned + val) * 100) / 100;
-          setCapOverflowData({
-            goalId: emergencyGoal ? emergencyGoal.id : null,
-            isEmergencyVirtual: !emergencyGoal,
-            goalName: 'Emergency Reserve',
-            currency: baseCurrency,
-            currentAssignedNative: currentEmAssigned,
-            currentTargetNative: emergencyFloor,
-            deltaNative: val,
             newTargetNative: calculatedNewTarget,
             moveValBase: val,
             sourceLabel: source?.label || '',
@@ -1855,31 +1839,17 @@ export default function FinancePoolsPage() {
 
       {/* Pools Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {/* Emergency Fund */}
+        {/* Emergency Reserve (Simplified Single-Target Safety Cushion) */}
         {(() => {
           const currentFunded = currentEmergencyFunded;
           const costPerMonth = (actualMonthlySurvival > 0 ? actualMonthlySurvival : 1000) * 1.2;
           const monthsCovered = costPerMonth > 0 ? (currentFunded / costPerMonth) : 0;
-
-          // Achieved level based on actual funded cash
-          const levelAchieved = Math.min(targetMonthsVal, Math.floor(monthsCovered));
-          // User's active baseline level setting
-          const activeLevelSetting = Math.min(targetMonthsVal, Math.max(1, bufferMonths));
-          const currentLevelDisplay = Math.max(levelAchieved, activeLevelSetting);
-
-          // Next level milestone to work towards
-          const nextLevel = Math.min(targetMonthsVal, currentLevelDisplay + 1);
-          const nextLevelFloor = nextLevel * costPerMonth;
-          const currentLevelFloor = currentLevelDisplay * costPerMonth;
-
-          // Continuous progress towards next level
-          const pctTowardsNext = nextLevelFloor > 0
-            ? Math.min(100, Math.max(0, (currentFunded / nextLevelFloor) * 100))
+          const goalMonths = Math.max(1, targetMonthsVal);
+          const ultimateTarget = goalMonths * costPerMonth;
+          const pctToGoal = ultimateTarget > 0
+            ? Math.min(100, Math.max(0, (currentFunded / ultimateTarget) * 100))
             : 100;
-          const shortfallToNextLevel = Math.max(0, nextLevelFloor - currentFunded);
-
-          // Headroom ready to level up
-          const canLevelUpNow = (ladderState.canAffordNextMonthNow || currentFunded >= nextLevelFloor) && ladderState.nextMonth && nextLevel <= targetMonthsVal;
+          const remainingToGoal = Math.max(0, ultimateTarget - currentFunded);
 
           // Visual theme based on months covered
           let cardStyle = 'bg-emerald-50/80 border-emerald-300 shadow-[4px_4px_0px_0px_rgba(16,185,129,0.15)]';
@@ -1892,7 +1862,7 @@ export default function FinancePoolsPage() {
             iconStyle = 'bg-rose-100 text-rose-600';
             barStyle = 'bg-rose-500';
             badgeStyle = 'bg-rose-100 text-rose-700 border-rose-200';
-          } else if (monthsCovered < 2) {
+          } else if (monthsCovered < 3) {
             cardStyle = 'bg-amber-50/80 border-amber-300 shadow-[4px_4px_0px_0px_rgba(245,158,11,0.15)]';
             iconStyle = 'bg-amber-100 text-amber-700';
             barStyle = 'bg-amber-500';
@@ -1902,28 +1872,17 @@ export default function FinancePoolsPage() {
           return (
             <div className={`${cardStyle} rounded-2xl border-2 p-5 transition-all flex flex-col justify-between hover:scale-[1.01]`}>
               <div>
-                {/* Header: Level Identity */}
+                {/* Header */}
                 <div className="flex items-start justify-between gap-2 mb-2">
                   <div className="flex items-center gap-3">
                     <div className={`w-11 h-11 rounded-xl ${iconStyle} flex items-center justify-center flex-shrink-0 shadow-2xs`}>
                       <Shield className="w-5 h-5" />
                     </div>
                     <div>
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <h3 className="text-base font-bold text-slate-900">Emergency Fund</h3>
-                        <Badge className={`${badgeStyle} border font-bold text-[10px] px-2 py-0.5 rounded-full`}>
-                          Level {currentLevelDisplay} of {targetMonthsVal}
-                        </Badge>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setLadderDialogOpen(true)}
-                        className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 hover:text-emerald-950 bg-emerald-100/70 hover:bg-emerald-200/70 border border-emerald-300/80 px-2 py-0.5 rounded-md transition-all cursor-pointer"
-                        title="Click to view 6-Level Roadmap"
-                      >
-                        <Milestone className="w-3 h-3 text-emerald-700" />
-                        Level {currentLevelDisplay} ({currentLevelDisplay} Mo Cushion) · View Ladder
-                      </button>
+                      <h3 className="text-base font-bold text-slate-900">Emergency Reserve</h3>
+                      <p className="text-[11px] font-medium text-slate-500 mt-0.5">
+                        Permanent safety cushion · Uncapped
+                      </p>
                     </div>
                   </div>
 
@@ -1933,44 +1892,42 @@ export default function FinancePoolsPage() {
                 </div>
 
                 {/* Primary Metric: Exact Saved Amount */}
-                <div className="mt-3.5">
+                <div className="mt-4">
                   <div className="flex items-baseline justify-between flex-wrap gap-1">
                     <span className="text-3xl font-display font-black text-slate-900 tracking-tight">
                       {fmt(currentFunded)}
                     </span>
                     <span className="text-xs font-display font-medium text-slate-500">
-                      Level {currentLevelDisplay} Floor: <strong className="text-slate-800 font-bold">{fmt(currentLevelFloor)}</strong>
+                      {goalMonths}-mo goal: <strong className="text-slate-800 font-bold">{fmt(ultimateTarget)}</strong>
                     </span>
                   </div>
 
-                  {/* Next Milestone Progress Bar */}
+                  {/* Single Clean Progress Bar */}
                   <div className="mt-3 space-y-1.5">
                     <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
                       <span className="flex items-center gap-1">
                         <Target className="w-3.5 h-3.5 text-slate-500" />
-                        {currentLevelDisplay >= targetMonthsVal
-                          ? `Max Level ${targetMonthsVal} Achieved!`
-                          : `Progress to Level ${nextLevel} (${nextLevel} Mo · ${fmt(nextLevelFloor)})`
+                        {remainingToGoal <= 0.01
+                          ? `${goalMonths}-month safety cushion funded!`
+                          : `Progress to ${goalMonths}-month cushion`
                         }
                       </span>
-                      <span className="font-bold text-slate-900">{pctTowardsNext.toFixed(0)}%</span>
+                      <span className="font-bold text-slate-900">{pctToGoal.toFixed(0)}%</span>
                     </div>
 
                     <div className="w-full bg-slate-200/70 rounded-full h-2.5 overflow-hidden">
                       <div
                         className={`h-full transition-all rounded-full ${barStyle}`}
-                        style={{ width: `${pctTowardsNext}%` }}
+                        style={{ width: `${pctToGoal}%` }}
                       />
                     </div>
 
                     <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5">
                       <span>
-                        {currentLevelDisplay >= targetMonthsVal ? (
-                          <span className="text-emerald-700 font-bold">Rock-solid 6-month safety cushion achieved</span>
-                        ) : shortfallToNextLevel > 0.01 ? (
-                          <span className="font-semibold text-slate-600">{fmt(shortfallToNextLevel)} needed to reach Level {nextLevel}</span>
+                        {remainingToGoal <= 0.01 ? (
+                          <span className="text-emerald-700 font-bold">🎉 Full {goalMonths}-month target hit</span>
                         ) : (
-                          <span className="text-emerald-700 font-bold">🎉 Level {nextLevel} target funded!</span>
+                          <span className="font-semibold text-slate-600">{fmt(remainingToGoal)} to go</span>
                         )}
                       </span>
                       <span className="text-slate-400 font-medium">
@@ -1981,9 +1938,9 @@ export default function FinancePoolsPage() {
                 </div>
               </div>
 
-              {/* Lower Section: Level Status & Actions */}
+              {/* Lower Section: Monthly Allocation & Actions */}
               <div>
-                <div className="mt-3 pt-2.5 border-t border-slate-200/60 flex items-center justify-between text-xs">
+                <div className="mt-4 pt-3 border-t border-slate-200/60 flex items-center justify-between text-xs">
                   <span className="text-slate-600 font-semibold flex items-center gap-1">
                     <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
                     Monthly Allocation (10% of Gamma):
@@ -1993,61 +1950,11 @@ export default function FinancePoolsPage() {
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-500 mt-2 pt-2 border-t border-slate-200/60 font-medium">
-                  {monthsCovered.toFixed(1)}mo covered • ({fmt(actualMonthlySurvival)} survival + 20% safety margin)
+                  {fmt(actualMonthlySurvival)}/mo survival + 20% margin · Extra reserve cash stays here automatically.
                 </p>
 
-                {/* Level Up / Expansion Action Box */}
-                {ladderState.nextMonth && (
-                  <div className="mt-2.5 pt-2.5 border-t border-slate-200/60">
-                    {canLevelUpNow ? (
-                      <div className="p-3 rounded-xl bg-emerald-100/90 border border-emerald-300 text-xs flex items-center justify-between gap-2 shadow-2xs">
-                        <div className="space-y-0.5">
-                          <span className="font-extrabold text-emerald-950 flex items-center gap-1.5 text-[11px]">
-                            <Sparkles className="w-3.5 h-3.5 text-emerald-700" />
-                            Level {ladderState.nextMonth} Ready (+{fmt(ladderState.additionalCostForNextMonth)})
-                          </span>
-                          <p className="text-[10px] text-emerald-800 font-medium leading-tight">
-                            You have headroom to lock in Level {ladderState.nextMonth} without starving active pots.
-                          </p>
-                        </div>
-                        <Button
-                          size="sm"
-                          onClick={handleLevelUpEmergencyMonth}
-                          className="h-7 px-3 text-[11px] font-bold bg-emerald-700 hover:bg-emerald-800 text-white shrink-0 shadow-2xs gap-1 cursor-pointer"
-                        >
-                          <ArrowUpRight className="w-3.5 h-3.5" /> Level Up to Level {ladderState.nextMonth}
-                        </Button>
-                      </div>
-                    ) : (
-                      <div
-                        onClick={() => setLadderDialogOpen(true)}
-                        className="p-2.5 rounded-xl bg-white/70 border border-slate-200/80 text-xs cursor-pointer hover:bg-white transition-all flex items-start justify-between gap-2 group shadow-2xs"
-                      >
-                        <div className="space-y-0.5">
-                          <span className="font-bold text-slate-900 flex items-center gap-1.5 text-[11px]">
-                            <Lock className="w-3.5 h-3.5 text-slate-500" />
-                            Next Milestone: Level {ladderState.nextMonth} (+{fmt(ladderState.additionalCostForNextMonth)})
-                          </span>
-                          <p className="text-[10px] text-slate-600 leading-tight">
-                            {ladderState.isBlockedByActivePots ? (
-                              <>
-                                Protecting <strong>{ladderState.activeCompetingPots.length} active pots</strong>
-                                {ladderState.projectedUnlockPotName ? ` (${ladderState.projectedUnlockPotName})` : ''}.
-                                Unlocks as priority goals complete {ladderState.projectedUnlockDate ? `(~${ladderState.projectedUnlockDate})` : ''}.
-                              </>
-                            ) : (
-                              <>Save towards Level {ladderState.nextMonth} or view full roadmap.</>
-                            )}
-                          </p>
-                        </div>
-                        <ChevronRight className="w-4 h-4 text-slate-400 shrink-0 mt-0.5 group-hover:translate-x-0.5 transition-transform" />
-                      </div>
-                    )}
-                  </div>
-                )}
-
                 {/* Primary Card Actions */}
-                <div className="flex gap-2 pt-2 mt-2 w-full">
+                <div className="flex gap-2 pt-3 mt-1 w-full">
                   <Button
                     size="sm"
                     variant="outline"
@@ -2062,14 +1969,6 @@ export default function FinancePoolsPage() {
                     }}
                   >
                     <Plus className="w-3.5 h-3.5" /> Add funds
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-8 text-xs font-semibold gap-1 text-slate-700 bg-white/80 hover:bg-white border-slate-200/80 transition-colors"
-                    onClick={() => setLadderDialogOpen(true)}
-                  >
-                    <Milestone className="w-3.5 h-3.5 text-slate-500" /> Roadmap
                   </Button>
                   {currentFunded > 0 && (
                     <Button
@@ -2269,7 +2168,7 @@ export default function FinancePoolsPage() {
               <div className="pt-3 mt-3 border-t border-purple-100 flex items-center justify-between text-[11px] text-slate-500">
                 <span className="font-medium text-purple-700">
                   {activeLivingPotSummaries.length > 1 && !isPreFundedNextMonth
-                    ? 'Retires to Stash on the 1st'
+                    ? 'Current month living pot'
                     : 'Non-deletable system pot'}
                 </span>
                 <span className="font-bold text-emerald-700">✓ 100% of {fmt(potSummary.totalIncome)} Income Allocated</span>
@@ -3669,6 +3568,18 @@ export default function FinancePoolsPage() {
                           What should happen to the remaining {fmt(remainingBase)}?
                         </p>
                         <div className="grid grid-cols-1 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setRemoveSweepRemaining('unallocated')}
+                            className={`text-left px-3 py-2 rounded-xl border text-xs font-semibold transition-all flex items-center justify-between cursor-pointer ${
+                              removeSweepRemaining === 'unallocated'
+                                ? 'bg-white border-emerald-400 text-slate-900 ring-1 ring-emerald-300'
+                                : 'bg-white/60 border-amber-200/60 text-slate-600 hover:bg-white'
+                            }`}
+                          >
+                            <span>Keep {fmt(remainingBase)} in Emergency Reserve (Recommended)</span>
+                            {removeSweepRemaining === 'unallocated' && <Check className="w-3.5 h-3.5 text-emerald-700" />}
+                          </button>
                           {stashGoal && (
                             <button
                               type="button"
@@ -3679,22 +3590,10 @@ export default function FinancePoolsPage() {
                                   : 'bg-white/60 border-amber-200/60 text-slate-600 hover:bg-white'
                               }`}
                             >
-                              <span>Sweep {fmt(remainingBase)} → {stashGoal.name}</span>
+                              <span>Move {fmt(remainingBase)} → {stashGoal.name}</span>
                               {removeSweepRemaining === 'stash' && <Check className="w-3.5 h-3.5 text-amber-700" />}
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => setRemoveSweepRemaining('unallocated')}
-                            className={`text-left px-3 py-2 rounded-xl border text-xs font-semibold transition-all flex items-center justify-between cursor-pointer ${
-                              removeSweepRemaining === 'unallocated'
-                                ? 'bg-white border-amber-400 text-slate-900 ring-1 ring-amber-300'
-                                : 'bg-white/60 border-amber-200/60 text-slate-600 hover:bg-white'
-                            }`}
-                          >
-                            <span>Release {fmt(remainingBase)} back to Unallocated Cash</span>
-                            {removeSweepRemaining === 'unallocated' && <Check className="w-3.5 h-3.5 text-amber-700" />}
-                          </button>
                         </div>
                       </div>
                     )}

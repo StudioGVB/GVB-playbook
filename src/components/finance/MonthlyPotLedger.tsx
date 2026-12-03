@@ -281,27 +281,22 @@ export default function MonthlyPotLedger({
       const visuals = getPotVisuals(g.name, g.color);
       let targetBase = convertToBase(g.target_amount || 0, g.currency);
 
-      // Emergency Fund target & current funding resolution
+      // Emergency Fund target & current funding resolution (never capped — all extra reserve cash stays here)
       let currentAssigned = convertToBase(g.assigned_amount || 0, g.currency);
       if (isEmergency) {
         targetBase = targetEm;
         const allEmGoals = goals.filter(x => (x as any).is_emergency === true || x.name.toLowerCase().includes('emergency'));
         const emAssignedSum = allEmGoals.reduce((s, x) => s + convertToBase(x.assigned_amount || 0, x.currency), 0);
-        
-        // Funded by explicitly assigned funds OR liquid unassigned cash buffer
-        currentAssigned = Math.max(
-          emAssignedSum,
-          Math.min(targetEm, unassignedCash)
-        );
+
+        // Funded by explicitly assigned funds OR full liquid unassigned cash reserve (uncapped)
+        currentAssigned = Math.max(emAssignedSum, unassignedCash);
       }
 
-      // Savings Stash resolution
+      // Savings Stash resolution (strictly explicit Stash balance — never absorbs extra reserve cash)
       if (isStash) {
         const allStashes = goals.filter(x => (x as any).is_stash === true || x.name.toLowerCase().includes('stash'));
         const stashAssignedSum = allStashes.reduce((s, x) => s + convertToBase(x.assigned_amount || 0, x.currency), 0);
-        // Excess cash above emergency floor flows to stash
-        const stashExcess = Math.max(0, unassignedCash - targetEm);
-        currentAssigned = Math.max(stashBalance, stashAssignedSum, stashExcess);
+        currentAssigned = Math.max(stashBalance, stashAssignedSum);
         if (targetBase <= 0 || targetBase === 9999) {
           targetBase = 0; // Open-ended shock absorber
         }
@@ -416,7 +411,7 @@ export default function MonthlyPotLedger({
     // Fallback: If Emergency Fund was completely missing from goals
     // -------------------------------------------------------------
     if (!seenEmergency.handled) {
-      const emBalance = Math.min(targetEm, unassignedCash);
+      const emBalance = Math.max(0, unassignedCash);
 
       list.push({
         id: '__emergency_virtual__',
@@ -441,7 +436,7 @@ export default function MonthlyPotLedger({
     // Fallback: If Savings Stash was completely missing from goals
     // -------------------------------------------------------------
     if (!seenStash.handled) {
-      const stashBal = Math.max(stashBalance, Math.max(0, unassignedCash - targetEm));
+      const stashBal = Math.max(0, stashBalance);
       list.push({
         id: '__stash_virtual__',
         name: 'Savings Stash',

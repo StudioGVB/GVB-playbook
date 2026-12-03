@@ -344,7 +344,7 @@ export function FinanceDashboard() {
     ? finance.convertToBase(emergencyGoal.assigned_amount || 0, emergencyGoal.currency)
     : 0;
   const unassignedCash = Math.max(0, totalCash - nonEmergencyGoalsTotal);
-  const currentEmergencyFunded = Math.min(emergencyFloor, Math.max(emergencyGoalAssigned, unassignedCash));
+  const currentEmergencyFunded = Math.max(emergencyGoalAssigned, unassignedCash);
   const emergencyPct = emergencyFloor > 0 ? Math.min(100, (currentEmergencyFunded / emergencyFloor) * 100) : 100;
 
   // 5. Predicted Annual Take-Home (Gamma £37k PAYE Net + 3-Month Side Hustle Pace)
