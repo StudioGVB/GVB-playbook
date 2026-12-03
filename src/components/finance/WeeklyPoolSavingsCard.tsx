@@ -6,6 +6,7 @@ import { formatCurrency } from '@/lib/financeUtils';
 import type { useFinanceData } from '@/hooks/useFinanceData';
 import { format, differenceInCalendarDays } from 'date-fns';
 import { computeMonthlyPotSchedule } from '@/lib/potPacingEngine';
+import { isGoalArchived } from '@/lib/goalArchive';
 
 import type { PolicySnapshot } from '@/lib/policyEngine';
 
@@ -31,6 +32,7 @@ export default function WeeklyPoolSavingsCard({ finance, spendablePool = 0, funM
     });
 
     const eligibleGoals = finance.goals.filter((g) => {
+      if (isGoalArchived(g)) return false;
       const lower = (g.name || '').trim().toLowerCase();
       if (
         (g as any).is_stash ||

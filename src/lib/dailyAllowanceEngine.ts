@@ -15,7 +15,7 @@ import type { FinanceCategory, FinanceGoal, FinanceTransaction } from '@/hooks/u
 import type { FinanceAssumptions } from '@/hooks/useFinanceAssumptions';
 import type { FinanceTrip } from '@/hooks/useFinanceTrips';
 import type { WeekType } from '@/hooks/useWeekTypes';
-import { baseAmt, parseUkDate } from './financeUtils';
+import { baseAmt, parseUkDate, getEffectiveTxMonthDate } from './financeUtils';
 import { deduplicateTransactions } from './deduplication';
 import { computeMonthlyPotSchedule } from './potPacingEngine';
 import {
@@ -360,7 +360,7 @@ export function computeMonthDailyAllowancePlan(params: {
   const extraFixedInMonth = dedupedTxs.reduce((sum, tx) => {
     const extra = Number((tx as any).extra_fixed_bill_amount) || 0;
     if (extra <= 0) return sum;
-    return String(tx.posted_at || '').startsWith(monthKey) ? sum + extra : sum;
+    return format(getEffectiveTxMonthDate(tx, categories), 'yyyy-MM') === monthKey ? sum + extra : sum;
   }, 0);
   const fixedBillsMonthly = Math.max(0, (fixedExpensesMonthly || 0) + extraFixedInMonth);
 

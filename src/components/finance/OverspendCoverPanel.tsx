@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp, Lock, LockOpen, Shield, PiggyBank, ArrowDown } 
 import { toast } from 'sonner';
 import { formatCurrency } from '@/lib/financeUtils';
 import { parseCoverMeta, protectionReason, NEXT_WEEK_CAP, type CoverMeta } from '@/lib/overspendCover';
+import { isGoalArchived } from '@/lib/goalArchive';
 import type { useFinanceData } from '@/hooks/useFinanceData';
 
 type Props = {
@@ -28,7 +29,7 @@ export default function OverspendCoverPanel({ finance, trips, baseCurrency }: Pr
 
   // Most important first (priority 1 at top)
   const pots = useMemo(() => finance.goals
-    .filter(g => !isStash(g) && !isEmergency(g))
+    .filter(g => !isStash(g) && !isEmergency(g) && !isGoalArchived(g))
     .sort((a: any, b: any) => (a.priority ?? 99) - (b.priority ?? 99) || a.name.localeCompare(b.name)),
   [finance.goals]);
 

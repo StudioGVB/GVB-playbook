@@ -1846,6 +1846,74 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
                             </Popover>
                           )}
 
+                          {/* Budget Month Shift (Desktop direct button) */}
+                          {(() => {
+                            const postedDate = parseUkDate(tx.posted_at);
+                            const postedKey = format(postedDate, 'yyyy-MM');
+                            const prevDate = subMonths(postedDate, 1);
+                            const nextDate = addMonths(postedDate, 1);
+                            const prevKey = format(prevDate, 'yyyy-MM');
+                            const nextKey = format(nextDate, 'yyyy-MM');
+                            const currentOverride = getBudgetMonthOverride(tx);
+                            const activeKey = currentOverride || postedKey;
+                            return (
+                              <Popover>
+                                <PopoverTrigger asChild>
+                                  <button
+                                    className={`p-1 rounded shrink-0 transition-colors ${
+                                      currentOverride
+                                        ? 'text-indigo-600 bg-indigo-50'
+                                        : 'text-slate-300 hover:text-indigo-600'
+                                    }`}
+                                    title={
+                                      currentOverride
+                                        ? `Counts in ${formatBudgetMonthLabel(currentOverride)} (click to change)`
+                                        : `Move to another budget month (currently ${format(postedDate, 'MMM yyyy')})`
+                                    }
+                                  >
+                                    <Calendar className="w-4 h-4" />
+                                  </button>
+                                </PopoverTrigger>
+                                <PopoverContent className="w-56 p-2.5" align="end" side="top" sideOffset={8}>
+                                  <p className="text-[11px] font-semibold text-slate-800 mb-0.5 flex items-center gap-1.5">
+                                    <Calendar className="w-3.5 h-3.5 text-indigo-500" />
+                                    Count in Budget Month
+                                  </p>
+                                  <p className="text-[10px] text-muted-foreground mb-2">
+                                    Posted {format(postedDate, 'd MMM yyyy')}
+                                  </p>
+                                  <div className="grid grid-cols-3 gap-1">
+                                    {[
+                                      { key: prevKey, label: format(prevDate, 'MMM'), sub: 'Prev', val: prevKey },
+                                      { key: postedKey, label: format(postedDate, 'MMM'), sub: 'Posted', val: null },
+                                      { key: nextKey, label: format(nextDate, 'MMM'), sub: 'Next', val: nextKey },
+                                    ].map(opt => {
+                                      const isActive = activeKey === opt.key;
+                                      const isShifted = isActive && opt.val !== null;
+                                      return (
+                                        <button
+                                          key={opt.key}
+                                          onClick={() => handleBudgetMonthAssign(tx, opt.val)}
+                                          className={`py-1.5 px-1 rounded-lg border text-center transition-colors ${
+                                            isShifted
+                                              ? 'border-indigo-500 bg-indigo-50 text-indigo-700 font-semibold'
+                                              : isActive
+                                              ? 'border-slate-400 bg-slate-100 text-slate-900 font-semibold'
+                                              : 'border-slate-200 text-slate-500 hover:bg-muted/50'
+                                          }`}
+                                          title={`Count in ${formatBudgetMonthLabel(opt.key)}`}
+                                        >
+                                          <span className="block text-[11px] leading-tight">{opt.label}</span>
+                                          <span className="block text-[9px] opacity-70">{opt.sub}</span>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </PopoverContent>
+                              </Popover>
+                            );
+                          })()}
+
                           {/* Holiday / Trip assignment */}
                           {tx.amount < 0 && trips.length > 0 && (
                             <button

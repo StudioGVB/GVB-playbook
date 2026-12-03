@@ -9,8 +9,9 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import { Receipt, Search, Check, X, Sparkles } from 'lucide-react';
-import { formatCurrency, formatUkDate } from '@/lib/financeUtils';
+import { Receipt, Search, Check, X, Sparkles, Calendar } from 'lucide-react';
+import { addMonths, subMonths, format } from 'date-fns';
+import { formatCurrency, formatUkDate, parseUkDate, getBudgetMonthOverride } from '@/lib/financeUtils';
 import type { FinanceTransaction } from '@/hooks/useFinanceData';
 import type { FixedExpense } from '@/hooks/useFixedExpenses';
 
@@ -21,6 +22,7 @@ interface Props {
   fixedExpenses: FixedExpense[];
   baseCurrency: string;
   onAssignBill: (txId: string, expenseId: string | null) => void;
+  onSetBudgetMonth?: (tx: FinanceTransaction, budgetMonth: string | null) => void;
 }
 
 export default function BillSelectDialog({
@@ -30,6 +32,7 @@ export default function BillSelectDialog({
   fixedExpenses,
   baseCurrency,
   onAssignBill,
+  onSetBudgetMonth,
 }: Props) {
   const [search, setSearch] = useState('');
 
@@ -64,6 +67,14 @@ export default function BillSelectDialog({
   if (!transaction) return null;
 
   const txAmountFormatted = formatCurrency(transaction.amount, transaction.currency || baseCurrency);
+  const postedDate = parseUkDate(transaction.posted_at);
+  const postedMonthKey = format(postedDate, 'yyyy-MM');
+  const prevMonthDate = subMonths(postedDate, 1);
+  const nextMonthDate = addMonths(postedDate, 1);
+  const prevMonthKey = format(prevMonthDate, 'yyyy-MM');
+  const nextMonthKey = format(nextMonthDate, 'yyyy-MM');
+  const currentOverride = getBudgetMonthOverride(transaction);
+  const activeMonthKey = currentOverride || postedMonthKey;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -89,7 +100,7 @@ export default function BillSelectDialog({
                 {transaction.description}
               </p>
               <p className="text-[11px] text-muted-foreground mt-0.5">
-                {formatUkDate(transaction.posted_at)}
+                Posted {formatUkDate(transaction.posted_at)}
               </p>
             </div>
             <div className="text-right shrink-0">
@@ -98,6 +109,53 @@ export default function BillSelectDialog({
               </span>
             </div>
           </div>
+
+          {/* Budget Month Override Selector */}
+          {onSetBudgetMonth && (
+            <div className="mt-2.5 p-2.5 rounded-xl bg-white dark:bg-slate-800/80 border border-border/50 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-indigo-500" />
+                  Count in Budget Month
+                </span>
+                {currentOverride && (
+                  <span className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400">
+                    Shifted from {format(postedDate, 'MMM')}
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {[
+                  { key: prevMonthKey, label: format(prevMonthDate, 'MMM yyyy'), sub: 'Prev', val: prevMonthKey },
+                  { key: postedMonthKey, label: format(postedDate, 'MMM yyyy'), sub: 'Posted', val: null },
+                  { key: nextMonthKey, label: format(nextMonthDate, 'MMM yyyy'), sub: 'Next', val: nextMonthKey },
+                ].map(opt => {
+                  const isActive = activeMonthKey === opt.key;
+                  const isShifted = isActive && opt.val !== null;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => onSetBudgetMonth(transaction, opt.val)}
+                      className={`px-2 py-1.5 rounded-lg border text-center transition-all cursor-pointer ${
+                        isShifted
+                          ? 'border-indigo-500 bg-indigo-50 text-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-200 font-semibold shadow-2xs'
+                          : isActive
+                          ? 'border-slate-400 bg-slate-100 text-slate-900 dark:bg-slate-700 dark:text-slate-100 font-semibold'
+                          : 'border-slate-200/80 dark:border-slate-700 text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <span className="block text-[11px] leading-tight">{opt.label}</span>
+                      <span className="block text-[9px] opacity-70 mt-0.5">{opt.sub}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[10px] text-muted-foreground leading-snug">
+                Paid a bill early (e.g. rent on the 30th)? Pick <strong>Next</strong> so it counts in the upcoming month instead of doubling up last month.
+              </p>
+            </div>
+          )}
         </DialogHeader>
 
         {/* Search Bar */}

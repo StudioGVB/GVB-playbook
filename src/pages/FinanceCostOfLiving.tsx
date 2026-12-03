@@ -19,6 +19,7 @@ import { useFinanceData } from '@/hooks/useFinanceData';
 import { useFinanceAssumptions } from '@/hooks/useFinanceAssumptions';
 import { useAutoLinkFixedBills } from '@/hooks/useAutoLinkFixedBills';
 import { formatCurrency, parseUkDate } from '@/lib/financeUtils';
+import { isGoalArchived } from '@/lib/goalArchive';
 import { toast } from 'sonner';
 
 const FREQUENCY_OPTIONS = [
@@ -180,6 +181,7 @@ export default function FinanceCostOfLiving() {
       : 0;
 
     for (const g of (finance.goals || [])) {
+      if (isGoalArchived(g)) continue;
       if ((g as any).is_stash || g.name.toLowerCase().includes('stash')) continue;
       if (g.start_date && new Date(g.start_date) > now) continue;
 

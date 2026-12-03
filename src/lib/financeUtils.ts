@@ -90,18 +90,53 @@ export function baseAmt(tx: any): number {
 }
 
 /**
+ * Returns the explicit budget month override ("YYYY-MM") if set on tx.raw.budget_month, else null.
+ */
+export function getBudgetMonthOverride(tx: any): string | null {
+  let rawObj: any = tx?.raw;
+  if (typeof rawObj === 'string') {
+    try { rawObj = JSON.parse(rawObj); } catch { rawObj = null; }
+  }
+  const val = typeof rawObj?.budget_month === 'string' ? rawObj.budget_month.trim() : '';
+  return /^\d{4}-\d{2}$/.test(val) ? val : null;
+}
+
+/**
+ * Formats a "YYYY-MM" string as "Dec 2026".
+ */
+export function formatBudgetMonthLabel(yyyyMm: string): string {
+  const [yStr, mStr] = yyyyMm.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  if (!y || !m || m < 1 || m > 12) return yyyyMm;
+  return format(new Date(y, m - 1, 1, 12, 0, 0, 0), 'MMM yyyy');
+}
+
+/**
  * Resolves the effective calendar month date for a transaction.
- * Corporate / UK Payroll Rule:
- * If an incoming salary / Gamma payment lands on or after the 24th of Month M (e.g. Oct 29 or 30),
- * it is paid early to fund Month M+1 (November).
- * It must be attributed to the 1st of Month M+1 so that:
- * 1) Month M is not inflated by counting two months of salary (e.g. £7.4k in October).
- * 2) Month M+1 is immediately funded and does not display "No income".
+ * 1) Manual Budget Month Override (`tx.raw.budget_month`, e.g. "2026-12" when rent for Dec is paid early on Nov 30):
+ *    Takes highest priority and attributes the transaction to the 1st of that chosen month.
+ * 2) Corporate / UK Payroll Rule:
+ *    If an incoming salary / Gamma payment lands on or after the 24th of Month M (e.g. Oct 29 or 30),
+ *    it is paid early to fund Month M+1 (November).
+ *    It must be attributed to the 1st of Month M+1 so that:
+ *    - Month M is not inflated by counting two months of salary (e.g. £7.4k in October).
+ *    - Month M+1 is immediately funded and does not display "No income".
  */
 export function getEffectiveTxMonthDate(
   tx: any,
   categories?: { id: string; name?: string; type?: string }[] | Map<string, any>
 ): Date {
+  const override = getBudgetMonthOverride(tx);
+  if (override) {
+    const [yStr, mStr] = override.split('-');
+    const y = Number(yStr);
+    const m = Number(mStr);
+    if (y >= 2000 && m >= 1 && m <= 12) {
+      return new Date(y, m - 1, 1, 12, 0, 0, 0);
+    }
+  }
+
   const rawDate = parseUkDate(tx.posted_at);
   if (!rawDate || isNaN(rawDate.getTime())) return new Date();
 

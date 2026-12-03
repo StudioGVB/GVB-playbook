@@ -295,6 +295,9 @@ export function deduplicateTransactions<T extends any>(transactions: T[]): Dedup
         if (duplicate.raw?.payback_meta && !keeper.raw?.payback_meta) {
           keeper.raw = { ...(keeper.raw || {}), payback_meta: duplicate.raw.payback_meta };
         }
+        if (duplicate.raw?.budget_month && !keeper.raw?.budget_month) {
+          keeper.raw = { ...(keeper.raw || {}), budget_month: duplicate.raw.budget_month };
+        }
         if (duplicate.merchant && !keeper.merchant) keeper.merchant = duplicate.merchant;
 
         // Preserve API external_transaction_id on keeper

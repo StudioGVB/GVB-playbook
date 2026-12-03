@@ -8,8 +8,9 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Target, Search, Check, X, Scissors } from 'lucide-react';
+import { Target, Search, Check, X, Scissors, Archive } from 'lucide-react';
 import { formatCurrency, formatUkDate } from '@/lib/financeUtils';
+import { isGoalArchived, getVisibleGoalDescription } from '@/lib/goalArchive';
 import type { FinanceTransaction, FinanceGoal } from '@/hooks/useFinanceData';
 
 interface Props {
@@ -39,18 +40,84 @@ export default function PotSelectDialog({
 
   const assignedGoalId = (transaction as any)?.goal_id as string | undefined;
 
-  const filteredGoals = useMemo(() => {
-    if (!search.trim()) return goals;
-    const q = search.toLowerCase();
-    return goals.filter(g =>
-      g.name.toLowerCase().includes(q) ||
-      (g.description && g.description.toLowerCase().includes(q))
-    );
+  const { activeGoals, archivedGoals } = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const matches = (g: FinanceGoal) => {
+      if (!q) return true;
+      const visibleDesc = getVisibleGoalDescription(g).toLowerCase();
+      return g.name.toLowerCase().includes(q) || visibleDesc.includes(q);
+    };
+    return {
+      activeGoals: goals.filter(g => !isGoalArchived(g) && matches(g)),
+      archivedGoals: goals.filter(g => isGoalArchived(g) && matches(g)),
+    };
   }, [goals, search]);
 
   if (!transaction) return null;
 
   const txAmountFormatted = formatCurrency(transaction.amount, transaction.currency || baseCurrency);
+
+  const renderGoalRow = (goal: FinanceGoal, archived = false) => {
+    const isSelected = assignedGoalId === goal.id;
+    const potColor = goal.color || '#3b82f6';
+    return (
+      <button
+        key={goal.id}
+        onClick={() => {
+          onAssignPot(transaction.id, isSelected ? null : goal.id);
+          onOpenChange(false);
+        }}
+        className={`w-full text-left p-3 rounded-xl border transition-all flex items-center justify-between gap-3 cursor-pointer select-none active:scale-[0.99] ${
+          isSelected
+            ? 'border-primary/80 bg-primary/5 dark:bg-primary/20 text-foreground shadow-2xs font-medium'
+            : archived
+              ? 'border-slate-100 bg-slate-50/50 hover:border-slate-200 hover:bg-slate-50 opacity-80'
+              : 'border-slate-100 hover:border-slate-200 dark:border-slate-800 hover:bg-slate-50/80 dark:hover:bg-slate-800/50'
+        }`}
+      >
+        <div className="flex items-center gap-3 min-w-0 flex-1">
+          <span
+            className="w-3 h-3 rounded-full shrink-0 shadow-2xs"
+            style={{ backgroundColor: potColor }}
+          />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <p className="text-xs sm:text-sm font-semibold truncate text-slate-900 dark:text-slate-100">
+                {goal.name}
+              </p>
+              {archived && (
+                <span className="text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-600 shrink-0">
+                  Archived
+                </span>
+              )}
+            </div>
+            {goal.target_amount > 0 && (
+              <p className="text-[11px] text-muted-foreground mt-0.5">
+                Target: {formatCurrency(goal.target_amount, goal.currency || baseCurrency)}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2.5 shrink-0">
+          {goal.assigned_amount !== undefined && (
+            <span className="text-xs font-semibold tabular-nums text-slate-700 dark:text-slate-300">
+              {formatCurrency(goal.assigned_amount, goal.currency || baseCurrency)}
+            </span>
+          )}
+          <div
+            className={`w-5 h-5 rounded-full flex items-center justify-center transition-colors ${
+              isSelected
+                ? 'bg-primary text-primary-foreground'
+                : 'border border-slate-200 dark:border-slate-700 text-transparent'
+            }`}
+          >
+            <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+          </div>
+        </div>
+      </button>
+    );
+  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -112,7 +179,7 @@ export default function PotSelectDialog({
 
         {/* Scrollable Pots List */}
         <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-1.5 min-h-[220px] max-h-[50vh]">
-          {filteredGoals.length === 0 ? (
+          {activeGoals.length === 0 && archivedGoals.length === 0 ? (
             <div className="text-center py-8 px-4 text-muted-foreground">
               <p className="text-xs">No saving pots found.</p>
               {search && (
@@ -122,59 +189,17 @@ export default function PotSelectDialog({
               )}
             </div>
           ) : (
-            filteredGoals.map(goal => {
-              const isSelected = assignedGoalId === goal.id;
-              const potColor = goal.color || '#3b82f6';
-
-              return (
-                <button
-                  key={goal.id}
-                  onClick={() => {
-                    onAssignPot(transaction.id, isSelected ? null : goal.id);
-                    onOpenChange(false);
-                  }}
-                  className={`w-full text-left p-3 rounded-xl border transition-all flex items-center justify-between gap-3 cursor-pointer select-none active:scale-[0.99] ${
-                    isSelected
-                      ? 'border-primary/80 bg-primary/5 dark:bg-primary/20 text-foreground shadow-2xs font-medium'
-                      : 'border-slate-100 hover:border-slate-200 dark:border-slate-800 hover:bg-slate-50/80 dark:hover:bg-slate-800/50'
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <span
-                      className="w-3 h-3 rounded-full shrink-0 shadow-2xs"
-                      style={{ backgroundColor: potColor }}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs sm:text-sm font-semibold truncate text-slate-900 dark:text-slate-100">
-                        {goal.name}
-                      </p>
-                      {goal.target_amount > 0 && (
-                        <p className="text-[11px] text-muted-foreground mt-0.5">
-                          Target: {formatCurrency(goal.target_amount, goal.currency || baseCurrency)}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2.5 shrink-0">
-                    {goal.assigned_amount !== undefined && (
-                      <span className="text-xs font-semibold tabular-nums text-slate-700 dark:text-slate-300">
-                        {formatCurrency(goal.assigned_amount, goal.currency || baseCurrency)}
-                      </span>
-                    )}
-                    <div
-                      className={`w-5 h-5 rounded-full flex items-center justify-center transition-colors ${
-                        isSelected
-                          ? 'bg-primary text-primary-foreground'
-                          : 'border border-slate-200 dark:border-slate-700 text-transparent'
-                      }`}
-                    >
-                      <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                    </div>
-                  </div>
-                </button>
-              );
-            })
+            <>
+              {activeGoals.map(goal => renderGoalRow(goal, false))}
+              {archivedGoals.length > 0 && (
+                <div className="pt-2 mt-2 border-t border-border/50 space-y-1.5">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground px-1 flex items-center gap-1">
+                    <Archive className="w-3 h-3" /> Archived Pots
+                  </p>
+                  {archivedGoals.map(goal => renderGoalRow(goal, true))}
+                </div>
+              )}
+            </>
           )}
         </div>
 

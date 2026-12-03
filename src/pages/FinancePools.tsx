@@ -18,7 +18,7 @@ import {
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Plus, ShoppingCart, Target, Wallet, Lock, ArrowRightLeft, Trash2, Palette, Plane, Car, Home, GraduationCap, Heart, Gift, Laptop, Baby, PiggyBank, Briefcase, UtensilsCrossed, Dumbbell, Music, Gamepad2, BookOpen, Sparkles, Pencil, AlertCircle, RotateCcw, AlertTriangle, ChevronRight, HelpCircle, CheckCircle2, Milestone, ArrowUpRight, Check, Shield, Receipt, type LucideIcon } from 'lucide-react';
+import { Plus, ShoppingCart, Target, Wallet, Lock, ArrowRightLeft, Trash2, Palette, Plane, Car, Home, GraduationCap, Heart, Gift, Laptop, Baby, PiggyBank, Briefcase, UtensilsCrossed, Dumbbell, Music, Gamepad2, BookOpen, Sparkles, Pencil, AlertCircle, RotateCcw, AlertTriangle, ChevronRight, ChevronDown, HelpCircle, CheckCircle2, Milestone, ArrowUpRight, Check, Shield, Receipt, Archive, ArchiveRestore, ExternalLink, type LucideIcon } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import MonthlyPotBreakdownCard from '@/components/finance/MonthlyPotBreakdownCard';
@@ -40,7 +40,13 @@ import {
   computeMonthDailyAllowancePlan,
   computeMonthStashSweepSummary,
 } from '@/lib/dailyAllowanceEngine';
-import { useSearchParams } from 'react-router-dom';
+import {
+  isGoalArchived,
+  getGoalArchivedAt,
+  getVisibleGoalDescription,
+  mergeUserDescription,
+} from '@/lib/goalArchive';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 
 
@@ -143,8 +149,16 @@ export default function FinancePoolsPage() {
   const { weekTypeMap, loading: weekTypesLoading } = useWeekTypes();
   const { trips, loading: tripsLoading } = useFinanceTrips();
   const allDataReady = !finance.loading && !assumptionsLoading && !fixedExpensesLoading && !boostsLoading && !weekTypesLoading && !tripsLoading;
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const initialTab = searchParams.get('tab') || 'pools';
+
+  // Archive / Remove Pool modal & archived section state
+  const [removeModalGoal, setRemoveModalGoal] = useState<typeof finance.goals[0] | null>(null);
+  const [removeModalActionMode, setRemoveModalActionMode] = useState<'archive' | 'delete'>('archive');
+  const [removeSweepRemaining, setRemoveSweepRemaining] = useState<'stash' | 'unallocated'>('stash');
+  const [removePoolBusy, setRemovePoolBusy] = useState(false);
+  const [archivedSectionOpen, setArchivedSectionOpen] = useState(false);
 
   const [loadingTimedOut, setLoadingTimedOut] = useState(false);
   useEffect(() => {
@@ -388,7 +402,7 @@ export default function FinancePoolsPage() {
       let hasChanges = false;
 
       for (const g of finance.goals) {
-        if (isProtectedSystemGoal(g) || goalTripSpent.has(g.id)) continue;
+        if (isProtectedSystemGoal(g) || isGoalArchived(g) || goalTripSpent.has(g.id)) continue;
         const spentInfo = goalDirectSpent.get(g.id);
         if (!spentInfo || spentInfo.spentNative <= 0) continue;
 
@@ -886,7 +900,7 @@ export default function FinancePoolsPage() {
 
   const baseOtherGoalTotal = useMemo(() => {
     return finance.goals
-      .filter(g => !(g as any).is_emergency && !g.name.toLowerCase().includes('emergency') && !isSystemSavingsGoal(g))
+      .filter(g => !(g as any).is_emergency && !g.name.toLowerCase().includes('emergency') && !isSystemSavingsGoal(g) && !isGoalArchived(g))
       .reduce((s, g) => s + finance.convertToBase(g.assigned_amount || 0, g.currency), 0);
   }, [finance.goals, finance.convertToBase]);
 
@@ -909,7 +923,7 @@ export default function FinancePoolsPage() {
 
   const otherGoalSegments = useMemo(() => {
     return finance.goals
-      .filter(g => !(g as any).is_emergency && !g.name.toLowerCase().includes('emergency') && !isSystemSavingsGoal(g))
+      .filter(g => !(g as any).is_emergency && !g.name.toLowerCase().includes('emergency') && !isSystemSavingsGoal(g) && !isGoalArchived(g))
       .map(g => {
         const baseAmtVal = finance.convertToBase(g.assigned_amount || 0, g.currency);
         return {
@@ -923,7 +937,7 @@ export default function FinancePoolsPage() {
 
   const sortedNonEmergencyGoals = useMemo(() => {
     const nonEmergency = finance.goals.filter(
-      g => !(g as any).is_emergency && !g.name.toLowerCase().includes('emergency') && !isSystemSavingsGoal(g)
+      g => !(g as any).is_emergency && !g.name.toLowerCase().includes('emergency') && !isSystemSavingsGoal(g) && !isGoalArchived(g)
     );
     return [...nonEmergency].sort((a, b) => {
       const aAssigned = a.assigned_amount || 0;
@@ -974,6 +988,16 @@ export default function FinancePoolsPage() {
     });
   }, [finance.goals, goalTripSpent, goalDirectSpent]);
 
+  const archivedNonEmergencyGoals = useMemo(() => {
+    return finance.goals
+      .filter(g => !(g as any).is_emergency && !g.name.toLowerCase().includes('emergency') && !isSystemSavingsGoal(g) && isGoalArchived(g))
+      .sort((a, b) => {
+        const aAt = getGoalArchivedAt(a) || a.deadline || a.updated_at || '';
+        const bAt = getGoalArchivedAt(b) || b.deadline || b.updated_at || '';
+        return bAt.localeCompare(aAt);
+      });
+  }, [finance.goals]);
+
   const assignedOtherGoalsTotal = otherGoalSegments.reduce((s, seg) => s + seg.amount, 0);
 
   // Stacked bar segments
@@ -995,7 +1019,7 @@ export default function FinancePoolsPage() {
     });
 
     finance.goals.forEach(g => {
-      if ((g as any).is_emergency || g.name.toLowerCase().includes('emergency') || isSystemSavingsGoal(g)) return;
+      if ((g as any).is_emergency || g.name.toLowerCase().includes('emergency') || isSystemSavingsGoal(g) || isGoalArchived(g)) return;
       const isStash = isSystemStashGoal(g);
       const extraLabel = isStash ? ' (Fixed Stash)' : '';
       const baseAvailable = finance.convertToBase(g.assigned_amount || 0, g.currency);
@@ -1260,13 +1284,103 @@ export default function FinancePoolsPage() {
     }
   };
 
-  const handleDeleteGoal = async (id: string) => {
+  const openRemovePoolDialog = (id: string, mode: 'archive' | 'delete' = 'archive') => {
     const target = finance.goals.find(g => g.id === id);
-    if (target && isProtectedSystemGoal(target)) {
-      toast.error('Savings and Savings Stash are permanent core pots and cannot be deleted');
+    if (!target) return;
+    if (isProtectedSystemGoal(target)) {
+      toast.error('Savings and Savings Stash are permanent core pots and cannot be archived or deleted');
       return;
     }
-    await finance.deleteGoal(id);
+    const stashExists = finance.goals.some(isSystemStashGoal);
+    setRemoveSweepRemaining(stashExists ? 'stash' : 'unallocated');
+    setRemoveModalActionMode(mode);
+    setRemoveModalGoal(target);
+  };
+
+  const handleConfirmArchivePool = async () => {
+    if (!removeModalGoal || removePoolBusy) return;
+    setRemovePoolBusy(true);
+    try {
+      const goal = removeModalGoal;
+      const linkedTrip = trips.find(t => t.goal_id === goal.id) || null;
+      const tripInfo = goalTripSpent.get(goal.id);
+
+      // 1. If linked to a trip with unsettled expenses, lock them permanently to this pot before archiving
+      if (linkedTrip && tripInfo && tripInfo.unsettledSpentBase > 0.01) {
+        const stats = computeTripPoolStats(linkedTrip, goal, finance.transactions, trips, finance.convertToBase);
+        if (stats.unsettledTransactions.length > 0) {
+          const ids = stats.unsettledTransactions.map(t => t.id);
+          const { error: txErr } = await supabase
+            .from('finance_transactions')
+            .update({
+              trip_id: linkedTrip.id,
+              goal_id: goal.id,
+              is_travel_spend: true,
+            } as any)
+            .in('id', ids);
+          if (txErr) {
+            console.error('Failed to link unsettled trip transactions before archiving:', txErr);
+          }
+        }
+      }
+
+      // 2. If there is remaining unspent balance, optionally sweep it into Savings Stash
+      const effectiveRemainingBase = tripInfo
+        ? Math.max(0, tripInfo.remainingBase)
+        : Math.max(0, finance.convertToBase(goal.assigned_amount || 0, goal.currency));
+
+      let sweptMsg = '';
+      if (effectiveRemainingBase > 0.01 && removeSweepRemaining === 'stash') {
+        const stashGoal = finance.goals.find(isSystemStashGoal);
+        if (stashGoal && stashGoal.id !== goal.id) {
+          const oneStashInBase = finance.convertToBase(1, stashGoal.currency) || 1;
+          const addNative = Math.round((effectiveRemainingBase / oneStashInBase) * 100) / 100;
+          await finance.updateGoal(stashGoal.id, {
+            assigned_amount: Math.round(((stashGoal.assigned_amount || 0) + addNative) * 100) / 100,
+          } as any);
+          sweptMsg = ` (${fmt(effectiveRemainingBase)} swept → ${stashGoal.name})`;
+        }
+      } else if (effectiveRemainingBase > 0.01) {
+        sweptMsg = ` (${fmt(effectiveRemainingBase)} released back to unallocated cash)`;
+      }
+
+      // 3. Archive the pool (preserves goal_id, all linked expenses, and trip link)
+      await finance.archiveGoal(goal.id, true, { zeroAssigned: true });
+      toast.success(`Archived "${goal.name}" — history & linked expenses preserved!${sweptMsg}`);
+      setRemoveModalGoal(null);
+      setArchivedSectionOpen(true);
+    } catch (err) {
+      console.error('Failed to archive pool:', err);
+      toast.error('Failed to archive pool');
+    } finally {
+      setRemovePoolBusy(false);
+    }
+  };
+
+  const handleConfirmPermanentDeletePool = async () => {
+    if (!removeModalGoal || removePoolBusy) return;
+    setRemovePoolBusy(true);
+    try {
+      const name = removeModalGoal.name;
+      await finance.deleteGoal(removeModalGoal.id);
+      toast.success(`Permanently deleted "${name}"`);
+      setRemoveModalGoal(null);
+    } catch (err) {
+      console.error('Failed to delete pool:', err);
+      toast.error('Failed to delete pool');
+    } finally {
+      setRemovePoolBusy(false);
+    }
+  };
+
+  const handleRestoreArchivedPool = async (goal: typeof finance.goals[0]) => {
+    try {
+      await finance.archiveGoal(goal.id, false);
+      toast.success(`Restored "${goal.name}" back to active pools`);
+    } catch (err) {
+      console.error('Failed to restore pool:', err);
+      toast.error('Failed to restore pool');
+    }
   };
 
   const handleEditGoal = async () => {
@@ -1282,20 +1396,11 @@ export default function FinancePoolsPage() {
       : editName.trim();
     const finalIsStash = isProtected ? isStash : (existingGoal as any)?.is_stash === true;
 
-    const existingRawDesc = (existingGoal?.description || '').trim();
-    const isInternalJson = existingRawDesc.startsWith('{');
-    let nextDescription: string | null = editDescription.trim() || null;
-    if (isInternalJson) {
-      try {
-        const parsed = JSON.parse(existingRawDesc);
-        nextDescription = JSON.stringify({
-          ...parsed,
-          user_description: editDescription.trim() || (isStash ? 'Cash surplus' : ''),
-        });
-      } catch {
-        nextDescription = existingRawDesc;
-      }
-    }
+    const nextDescription = mergeUserDescription(
+      existingGoal?.description,
+      editDescription,
+      isStash ? 'Cash surplus' : '',
+    );
     const parsedAssigned = editAssigned.trim() !== '' ? Math.max(0, parseFloat(editAssigned) || 0) : (existingGoal?.assigned_amount || 0);
     if (parsedAssigned === 0) {
       localStorage.setItem(`gvb_pool_manual_zero_${editGoalId}`, 'true');
@@ -1325,17 +1430,7 @@ export default function FinancePoolsPage() {
     setEditGoalId(goal.id);
     setEditName(goal.name);
     const isStashGoal = (goal as any).is_stash === true || /stash/i.test(goal.name);
-    const rawDesc = (goal.description || '').trim();
-    if (rawDesc.startsWith('{')) {
-      try {
-        const parsed = JSON.parse(rawDesc);
-        setEditDescription(parsed?.user_description || (isStashGoal ? 'Cash surplus' : ''));
-      } catch {
-        setEditDescription(isStashGoal ? 'Cash surplus' : '');
-      }
-    } else {
-      setEditDescription(rawDesc || (isStashGoal ? 'Cash surplus' : ''));
-    }
+    setEditDescription(getVisibleGoalDescription(goal, isStashGoal ? 'Cash surplus' : ''));
     const rawAssigned = goal.assigned_amount || 0;
     setEditTarget(String(goal.target_amount));
     setEditAssigned(String(Math.round(rawAssigned * 100) / 100));
@@ -2365,13 +2460,22 @@ export default function FinancePoolsPage() {
                       <Pencil className="w-3.5 h-3.5" />
                     </Button>
                     {!isProtectedSystemGoal(goal) ? (
-                      <Button
-                        variant="ghost" size="icon" className="h-8 w-8 rounded-lg text-slate-400 hover:text-destructive hover:bg-red-50 transition-colors"
-                        onClick={() => handleDeleteGoal(goal.id)}
-                        title="Delete pool"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </Button>
+                      <>
+                        <Button
+                          variant="ghost" size="icon" className="h-8 w-8 rounded-lg text-slate-400 hover:text-amber-700 hover:bg-amber-50 transition-colors"
+                          onClick={() => openRemovePoolDialog(goal.id, 'archive')}
+                          title="Archive pool (keeps spending & trip history)"
+                        >
+                          <Archive className="w-3.5 h-3.5" />
+                        </Button>
+                        <Button
+                          variant="ghost" size="icon" className="h-8 w-8 rounded-lg text-slate-400 hover:text-destructive hover:bg-red-50 transition-colors"
+                          onClick={() => openRemovePoolDialog(goal.id, 'delete')}
+                          title="Archive or delete pool"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                      </>
                     ) : (
                       <div className="h-8 w-8 flex items-center justify-center text-slate-300" title="Fixed permanent system pool (cannot be deleted)">
                         <Lock className="w-3.5 h-3.5" />
@@ -2652,6 +2756,178 @@ export default function FinancePoolsPage() {
           <p className="text-sm font-bold tracking-tight">Add Pool</p>
         </div>
       </div>
+
+      {/* Archived Pools Section (Completed trips & pots — history & linked expenses preserved) */}
+      {archivedNonEmergencyGoals.length > 0 && (
+        <div className="bg-white/80 backdrop-blur-sm rounded-3xl border-2 border-slate-200/80 shadow-xs overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setArchivedSectionOpen(prev => !prev)}
+            className="w-full px-5 py-4 flex items-center justify-between gap-3 hover:bg-slate-50/80 transition-colors text-left cursor-pointer"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
+                <Archive className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-sm font-display font-bold text-slate-800">Archived Pools</h3>
+                  <Badge variant="secondary" className="bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-bold px-2 py-0">
+                    {archivedNonEmergencyGoals.length}
+                  </Badge>
+                  {!archivedSectionOpen && (
+                    <span className="text-xs text-slate-500 hidden sm:inline truncate">
+                      {archivedNonEmergencyGoals.slice(0, 3).map(g => g.name).join(' · ')}
+                      {archivedNonEmergencyGoals.length > 3 ? ` +${archivedNonEmergencyGoals.length - 3} more` : ''}
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Completed trips &amp; pots — hidden from active saving targets while keeping all linked expenses &amp; trip totals intact.
+                </p>
+              </div>
+            </div>
+            <ChevronDown
+              className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 ${archivedSectionOpen ? 'rotate-180' : ''}`}
+            />
+          </button>
+
+          {archivedSectionOpen && (
+            <div className="px-5 pb-5 pt-2 border-t border-slate-100 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {archivedNonEmergencyGoals.map(goal => {
+                const goalColor = goal.color || '#64748b';
+                const IconComp = getPoolIcon(goal.name);
+                const tripInfo = goalTripSpent.get(goal.id);
+                const linkedTrip = trips.find(t => t.goal_id === goal.id) || null;
+                const directInfo = goalDirectSpent.get(goal.id);
+                const totalSpentBase = tripInfo
+                  ? tripInfo.spentBase
+                  : (directInfo?.spentBase || 0);
+                const itemCount = tripInfo
+                  ? tripInfo.txCount
+                  : (directInfo?.count || 0);
+                const targetBase = finance.convertToBase(goal.target_amount || 0, goal.currency);
+                const archivedAtIso = getGoalArchivedAt(goal);
+                let archivedDateLabel: string | null = null;
+                if (archivedAtIso) {
+                  try {
+                    archivedDateLabel = format(parseISO(archivedAtIso), 'MMM d, yyyy');
+                  } catch {
+                    archivedDateLabel = null;
+                  }
+                }
+                const visibleDesc = getVisibleGoalDescription(goal);
+
+                return (
+                  <div
+                    key={goal.id}
+                    className="bg-slate-50/70 rounded-2xl border border-slate-200/90 p-4 flex flex-col justify-between gap-3 hover:bg-white hover:border-slate-300 transition-all"
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div
+                            className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 opacity-85"
+                            style={{ backgroundColor: goalColor }}
+                          >
+                            <IconComp className="w-4 h-4 text-white" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <h4 className="font-bold text-sm text-slate-800 truncate">{goal.name}</h4>
+                              <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 bg-slate-100 text-slate-600 border-slate-300 font-bold uppercase">
+                                Archived
+                              </Badge>
+                              {linkedTrip && (
+                                <Badge variant="outline" className="text-[9px] px-1.5 py-0 h-4 bg-sky-50 text-sky-700 border-sky-200 font-bold">
+                                  Trip
+                                </Badge>
+                              )}
+                            </div>
+                            {visibleDesc && (
+                              <p className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">{visibleDesc}</p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 rounded-lg text-slate-400 hover:text-emerald-700 hover:bg-emerald-50"
+                            onClick={() => handleRestoreArchivedPool(goal)}
+                            title="Restore to active pools"
+                          >
+                            <ArchiveRestore className="w-3.5 h-3.5" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 rounded-lg text-slate-400 hover:text-destructive hover:bg-red-50"
+                            onClick={() => openRemovePoolDialog(goal.id, 'delete')}
+                            title="Permanently delete pool"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+
+                      {/* Historical spending summary */}
+                      <div className="rounded-xl bg-white border border-slate-200/70 p-3 space-y-1">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Spent</span>
+                          <span className="text-base font-display font-black text-slate-900 tabular-nums">
+                            {fmt(totalSpentBase)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] text-slate-500">
+                          <span>
+                            {itemCount} {itemCount === 1 ? 'linked expense' : 'linked expenses'}
+                          </span>
+                          {targetBase > 0 && (
+                            <span className="tabular-nums">
+                              Budget: <strong className="text-slate-700">{fmt(targetBase)}</strong>
+                            </span>
+                          )}
+                        </div>
+                        {archivedDateLabel && (
+                          <p className="text-[10px] text-slate-400 pt-0.5">
+                            Archived {archivedDateLabel}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 pt-0.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-8 text-xs font-semibold gap-1.5 flex-1 bg-white border-slate-200 hover:border-[#FF2EB8]/40 hover:text-[#FF2EB8]"
+                        onClick={() => setSelectedGoalForExpenses(goal)}
+                      >
+                        <Receipt className="w-3.5 h-3.5" />
+                        View Expenses{itemCount > 0 ? ` (${itemCount})` : ''}
+                      </Button>
+                      {linkedTrip && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-8 text-xs font-semibold gap-1 text-sky-700 hover:text-sky-900 hover:bg-sky-50"
+                          onClick={() => navigate(`/finance/travel?trip=${linkedTrip.id}`)}
+                          title="Open trip summary"
+                        >
+                          <Plane className="w-3.5 h-3.5" />
+                          Trip
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Month-by-Month Expected Pot Spending & Saving Breakdown */}
       <MonthlyPotBreakdownCard
@@ -3289,6 +3565,216 @@ export default function FinancePoolsPage() {
         baseCurrency={baseCurrency}
         initialTimeRange="all"
       />
+
+      {/* Smart Archive / Remove Pool Dialog */}
+      <Dialog
+        open={!!removeModalGoal}
+        onOpenChange={(open) => {
+          if (!open && !removePoolBusy) setRemoveModalGoal(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md rounded-3xl p-6 font-body">
+          {removeModalGoal && (() => {
+            const goal = removeModalGoal;
+            const alreadyArchived = isGoalArchived(goal);
+            const linkedTrip = trips.find(t => t.goal_id === goal.id) || null;
+            const tripInfo = goalTripSpent.get(goal.id);
+            const directInfo = goalDirectSpent.get(goal.id);
+            const totalSpentBase = tripInfo ? tripInfo.spentBase : (directInfo?.spentBase || 0);
+            const itemCount = tripInfo ? tripInfo.txCount : (directInfo?.count || 0);
+            const remainingBase = tripInfo
+              ? Math.max(0, tripInfo.remainingBase)
+              : Math.max(0, finance.convertToBase(goal.assigned_amount || 0, goal.currency));
+            const hasUnsettledTrip = Boolean(linkedTrip && tripInfo && tripInfo.unsettledSpentBase > 0.01);
+            const hasHistory = itemCount > 0 || totalSpentBase > 0.01 || Boolean(linkedTrip);
+            const stashGoal = finance.goals.find(isSystemStashGoal) || null;
+            const IconComp = getPoolIcon(goal.name);
+
+            return (
+              <div className="space-y-4">
+                <DialogHeader className="text-left space-y-1.5">
+                  <div className="flex items-center gap-2.5">
+                    <div
+                      className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                      style={{ backgroundColor: goal.color || '#64748b' }}
+                    >
+                      <IconComp className="w-5 h-5 text-white" />
+                    </div>
+                    <div className="min-w-0">
+                      <DialogTitle className="text-lg font-display font-bold text-slate-900 truncate">
+                        {alreadyArchived
+                          ? `Permanently delete "${goal.name}"?`
+                          : removeModalActionMode === 'archive'
+                            ? `Archive "${goal.name}"?`
+                            : `Archive or delete "${goal.name}"?`}
+                      </DialogTitle>
+                      <p className="text-xs text-slate-500">
+                        {alreadyArchived
+                          ? 'This action cannot be undone.'
+                          : 'Choose how you want to remove this pool from your active grid.'}
+                      </p>
+                    </div>
+                  </div>
+                </DialogHeader>
+
+                {/* Pool Activity / History Summary */}
+                <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500 font-medium">Recorded spend</span>
+                    <span className="font-bold text-slate-900 tabular-nums">
+                      {fmt(totalSpentBase)} ({itemCount} {itemCount === 1 ? 'expense' : 'expenses'})
+                    </span>
+                  </div>
+                  {linkedTrip && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500 font-medium">Linked trip</span>
+                      <Badge variant="outline" className="bg-sky-50 text-sky-700 border-sky-200 text-[10px] font-bold">
+                        <Plane className="w-3 h-3 mr-1" /> {linkedTrip.name}
+                      </Badge>
+                    </div>
+                  )}
+                  {!alreadyArchived && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500 font-medium">Current balance left</span>
+                      <span className="font-bold text-slate-900 tabular-nums">{fmt(remainingBase)}</span>
+                    </div>
+                  )}
+                </div>
+
+                {!alreadyArchived ? (
+                  <>
+                    {/* Archive recommendation explanation */}
+                    <div className="rounded-2xl bg-emerald-50/70 border border-emerald-200/90 p-3.5 space-y-1.5">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
+                        <Archive className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>Recommended: Archive (Keeps All History)</span>
+                      </div>
+                      <p className="text-xs text-emerald-800/90 leading-relaxed">
+                        Hides <strong>{goal.name}</strong> from your active Money Pools and stops saving towards it, while keeping all{' '}
+                        {itemCount > 0 ? <><strong>{itemCount}</strong> linked expenses</> : 'linked expenses'}
+                        {linkedTrip ? <> and your <strong>{linkedTrip.name}</strong> trip totals</> : null}{' '}
+                        fully intact. You can inspect receipts or restore it anytime.
+                      </p>
+                      {hasUnsettledTrip && (
+                        <p className="text-[11px] text-emerald-900 font-medium pt-0.5">
+                          We&apos;ll also automatically link {fmt(tripInfo!.unsettledSpentBase)} of unsettled trip spend to this pot before archiving.
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Leftover balance handling when archiving */}
+                    {remainingBase > 0.01 && (
+                      <div className="rounded-2xl bg-amber-50/70 border border-amber-200/80 p-3.5 space-y-2">
+                        <p className="text-xs font-bold text-amber-950">
+                          What should happen to the remaining {fmt(remainingBase)}?
+                        </p>
+                        <div className="grid grid-cols-1 gap-1.5">
+                          {stashGoal && (
+                            <button
+                              type="button"
+                              onClick={() => setRemoveSweepRemaining('stash')}
+                              className={`text-left px-3 py-2 rounded-xl border text-xs font-semibold transition-all flex items-center justify-between cursor-pointer ${
+                                removeSweepRemaining === 'stash'
+                                  ? 'bg-white border-amber-400 text-slate-900 ring-1 ring-amber-300'
+                                  : 'bg-white/60 border-amber-200/60 text-slate-600 hover:bg-white'
+                              }`}
+                            >
+                              <span>Sweep {fmt(remainingBase)} → {stashGoal.name}</span>
+                              {removeSweepRemaining === 'stash' && <Check className="w-3.5 h-3.5 text-amber-700" />}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setRemoveSweepRemaining('unallocated')}
+                            className={`text-left px-3 py-2 rounded-xl border text-xs font-semibold transition-all flex items-center justify-between cursor-pointer ${
+                              removeSweepRemaining === 'unallocated'
+                                ? 'bg-white border-amber-400 text-slate-900 ring-1 ring-amber-300'
+                                : 'bg-white/60 border-amber-200/60 text-slate-600 hover:bg-white'
+                            }`}
+                          >
+                            <span>Release {fmt(remainingBase)} back to Unallocated Cash</span>
+                            {removeSweepRemaining === 'unallocated' && <Check className="w-3.5 h-3.5 text-amber-700" />}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Primary Archive Action */}
+                    <div className="space-y-2 pt-1">
+                      <Button
+                        type="button"
+                        disabled={removePoolBusy}
+                        onClick={handleConfirmArchivePool}
+                        className="w-full h-10 bg-emerald-600 hover:bg-emerald-700 text-white font-display font-bold rounded-xl gap-2"
+                      >
+                        <Archive className="w-4 h-4" />
+                        {removePoolBusy ? 'Archiving...' : 'Archive Pool (Keep History)'}
+                      </Button>
+
+                      {/* Secondary Permanent Delete Action */}
+                      <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={removePoolBusy}
+                          onClick={() => setRemoveModalGoal(null)}
+                          className="text-xs text-slate-500"
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={removePoolBusy}
+                          onClick={handleConfirmPermanentDeletePool}
+                          className="text-xs font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 gap-1.5"
+                          title={hasHistory ? 'Deletes the pool permanently and unlinks its pot tag from expenses' : 'Deletes this pool permanently'}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          {hasHistory ? 'Delete Permanently (Loses Pot Link)' : 'Delete Permanently'}
+                        </Button>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="rounded-2xl bg-rose-50/80 border border-rose-200 p-3.5 text-xs text-rose-900 leading-relaxed">
+                      <strong>Warning:</strong> Permanently deleting <strong>{goal.name}</strong> removes the pot record
+                      {itemCount > 0 ? <> and unlinks its pot tag from <strong>{itemCount}</strong> historical expenses</> : ''}.
+                      Keeping it archived preserves all spending history cleanly out of the way.
+                    </div>
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={removePoolBusy}
+                        onClick={() => setRemoveModalGoal(null)}
+                        className="rounded-xl text-xs font-semibold"
+                      >
+                        Keep Archived
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="sm"
+                        disabled={removePoolBusy}
+                        onClick={handleConfirmPermanentDeletePool}
+                        className="rounded-xl text-xs font-bold gap-1.5"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        {removePoolBusy ? 'Deleting...' : 'Delete Permanently'}
+                      </Button>
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
       </div>
     </ErrorBoundary>
   );

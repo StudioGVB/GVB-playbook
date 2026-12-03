@@ -1,5 +1,6 @@
 import { FinanceTransaction, FinanceCategory, FinanceGoal } from '@/hooks/useFinanceData';
 import { baseAmt, parseUkDate } from './financeUtils';
+import { isGoalArchived } from './goalArchive';
 import { format, subMonths, subDays, startOfMonth, endOfMonth, differenceInCalendarDays, addDays } from 'date-fns';
 
 export interface IncomeStreamEstimate {
@@ -352,6 +353,7 @@ export function evaluatePoolFeasibility(params: {
 
   for (const g of existingGoals) {
     if (g.id === evaluatingGoalId) continue;
+    if (isGoalArchived(g)) continue;
     const gLower = (g.name || '').trim().toLowerCase();
     if (
       (g as any).is_stash ||

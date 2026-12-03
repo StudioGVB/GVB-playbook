@@ -17,8 +17,9 @@ import { useFinanceTrips } from '@/hooks/useFinanceTrips';
 import { computePolicySnapshot, computeWeekVariableSpend, isInternalTransferTx } from '@/lib/policyEngine';
 import { isTxInAnyTripSpend } from '@/lib/tripEngine';
 import { parseCoverMeta } from '@/lib/overspendCover';
+import { isGoalArchived } from '@/lib/goalArchive';
 import { deduplicateTransactions } from '@/lib/deduplication';
-import { formatCurrency, baseAmt, parseUkDate } from '@/lib/financeUtils';
+import { formatCurrency, baseAmt, parseUkDate, getEffectiveTxMonthDate } from '@/lib/financeUtils';
 import { calcTakeHome, type StudentLoanPlan } from '@/lib/ukTakeHome';
 import { MultiSegmentDonut } from '@/components/finance/MultiSegmentDonut';
 import { MondayWeeklyReviewCard } from '@/components/finance/MondayWeeklyReviewCard';
@@ -228,7 +229,7 @@ export function FinanceDashboard() {
       if (isInternalTransferTx(tx)) continue;
       if ((tx as any).goal_id || (tx as any).is_travel_spend || (tx as any).trip_id) continue;
       if (isTxInAnyTripSpend(tx, trips)) continue;
-      const d = parseUkDate(tx.posted_at);
+      const d = getEffectiveTxMonthDate(tx, catMap);
       if (d < monthStart || d > monthEnd) continue;
 
       extraFixed += Number((tx as any).extra_fixed_bill_amount) || 0;
@@ -336,7 +337,7 @@ export function FinanceDashboard() {
   const totalCash = snapshot.totalLiquidCash;
   const emergencyFloor = snapshot.emergencyFloor;
   const nonEmergencyGoalsTotal = finance.goals
-    .filter(g => !isEmergencyGoal(g) && !isStashGoal(g))
+    .filter(g => !isEmergencyGoal(g) && !isStashGoal(g) && !isGoalArchived(g))
     .reduce((s, g) => s + finance.convertToBase(g.assigned_amount || 0, g.currency), 0);
   const emergencyGoal = finance.goals.find(isEmergencyGoal);
   const emergencyGoalAssigned = emergencyGoal

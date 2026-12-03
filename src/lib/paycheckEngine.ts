@@ -1,6 +1,7 @@
 import { baseAmt, parseUkDate } from './financeUtils';
 import type { FinanceGoal } from '@/hooks/useFinanceData';
 import { computeMonthlyPotSchedule } from './potPacingEngine';
+import { isGoalArchived } from './goalArchive';
 
 export interface PaycheckWaterfallBreakdown {
   paycheckAmount: number;
@@ -229,6 +230,7 @@ export function calculatePaycheckWaterfall(
   let totalGoalAllocations = 0;
 
   for (const g of goals) {
+    if (isGoalArchived(g)) continue;
     const lower = (g.name || '').trim().toLowerCase();
     // Exclude system pots (Savings Stash, Emergency Reserve, and dynamic Core Savings)
     if ((g as any).is_stash || (g as any).is_emergency) continue;

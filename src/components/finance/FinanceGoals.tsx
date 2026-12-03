@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Plus, Target, Trash2, Info, TrendingDown, Zap } from 'lucide-react';
 import { formatCurrency, computeWeeklyCategoryStats, computeMonthlyStats, generateGoalPlan } from '@/lib/financeUtils';
+import { isGoalArchived, getVisibleGoalDescription } from '@/lib/goalArchive';
 import type { useFinanceData } from '@/hooks/useFinanceData';
 
 type Props = { finance: ReturnType<typeof useFinanceData> };
@@ -146,10 +147,11 @@ export default function FinanceGoals({ finance }: Props) {
         </Card>
       ) : (
         <div className="space-y-4">
-          {goals.map(goal => {
+          {goals.filter(g => !isGoalArchived(g)).map(goal => {
             const plan = getLatestPlan(goal.id);
             const planData = plan?.plan as ReturnType<typeof generateGoalPlan> | undefined;
             const showPlan = activePlan === goal.id || !!plan;
+            const visibleDesc = getVisibleGoalDescription(goal);
 
             return (
               <Card key={goal.id}>
@@ -157,8 +159,8 @@ export default function FinanceGoals({ finance }: Props) {
                   <div className="flex items-start justify-between">
                     <div>
                       <CardTitle className="text-base">{goal.name}</CardTitle>
-                      {goal.description && (
-                        <p className="text-xs text-muted-foreground mt-0.5">{goal.description}</p>
+                      {visibleDesc && (
+                        <p className="text-xs text-muted-foreground mt-0.5">{visibleDesc}</p>
                       )}
                       <p className="text-xs text-muted-foreground/80 mt-0.5">
                         {formatCurrency(goal.target_amount, goal.currency)}

@@ -1,4 +1,5 @@
 import { differenceInCalendarDays } from 'date-fns';
+import { isGoalArchived } from './goalArchive';
 
 export interface ClosedWeekRecord {
   essentialBudget: number;
@@ -106,7 +107,7 @@ export function protectionReason(
 /** Pots in drain order: lowest importance first (highest priority number), then most recently created last. */
 export function coverOrder(goals: GoalLike[]): GoalLike[] {
   return goals
-    .filter(g => !isStash(g) && !isEmergency(g))
+    .filter(g => !isStash(g) && !isEmergency(g) && !isGoalArchived(g as any))
     .sort((a, b) => (b.priority ?? 99) - (a.priority ?? 99));
 }
 

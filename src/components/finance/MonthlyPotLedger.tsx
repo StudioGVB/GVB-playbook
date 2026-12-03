@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { formatCurrency, baseAmt } from '@/lib/financeUtils';
 import { resolveTripForTransaction } from '@/lib/tripEngine';
+import { isGoalArchived } from '@/lib/goalArchive';
 import type { FinanceGoal, FinanceTransaction, FinanceAccount } from '@/hooks/useFinanceData';
 import type { FinanceTrip } from '@/hooks/useFinanceTrips';
 import type { WeeklyBoost } from '@/hooks/useWeeklyBoosts';
@@ -383,11 +384,20 @@ export default function MonthlyPotLedger({
         }
       }
 
+      const archivedGoal = isGoalArchived(g);
+      const hasMonthActivity =
+        selectedMonthData.spend > 0.01 ||
+        selectedMonthData.contributions > 0.01 ||
+        selectedMonthData.activityTransactions.length > 0 ||
+        startBalance > 0.01 ||
+        endBalance > 0.01;
+      if (archivedGoal && !hasMonthActivity) continue;
+
       list.push({
         id: g.id,
         name: isEmergency ? 'Emergency Fund' : (isStash ? 'Savings Stash' : g.name),
         emoji: visuals.emoji,
-        badge: visuals.badge,
+        badge: archivedGoal ? 'Archived' : visuals.badge,
         accentColor: visuals.color,
         targetBase,
         startBalance,

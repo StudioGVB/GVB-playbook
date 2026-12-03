@@ -20,6 +20,7 @@ import { useFinanceTrips, type FinanceTrip, type TripChecklistItem } from '@/hoo
 import { useIsMobile } from '@/hooks/use-mobile';
 import { computePolicySnapshot } from '@/lib/policyEngine';
 import { computeTripPoolStats, getTripStatus, parseLocalDateOnly } from '@/lib/tripEngine';
+import { isGoalArchived } from '@/lib/goalArchive';
 import { formatCurrency } from '@/lib/financeUtils';
 import { cn } from '@/lib/utils';
 import { TripDailyBreakdown } from '@/components/finance/TripDailyBreakdown';
@@ -610,11 +611,13 @@ function TripPanel({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="__none__">No pool linked</SelectItem>
-                {goals.map(g => (
-                  <SelectItem key={g.id} value={g.id}>
-                    {g.name} — {fmt(convertToBase(g.assigned_amount || 0, g.currency || baseCurrency))}
-                  </SelectItem>
-                ))}
+                {goals
+                  .filter(g => !isGoalArchived(g) || g.id === trip.goal_id)
+                  .map(g => (
+                    <SelectItem key={g.id} value={g.id}>
+                      {g.name}{isGoalArchived(g) ? ' (Archived)' : ''} — {fmt(convertToBase(g.assigned_amount || 0, g.currency || baseCurrency))}
+                    </SelectItem>
+                  ))}
               </SelectContent>
             </Select>
             <p className="text-[11px] text-muted-foreground leading-relaxed">

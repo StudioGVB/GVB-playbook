@@ -1,4 +1,5 @@
 import { FinanceGoal } from '@/hooks/useFinanceData';
+import { isGoalArchived } from './goalArchive';
 import { differenceInDays, format, parseISO } from 'date-fns';
 
 export interface LadderMilestone {
@@ -89,6 +90,7 @@ export function computeEmergencyLadder(params: {
   const recentlyCompletedPots: Array<{ name: string; completedAt?: string }> = [];
 
   for (const g of goals) {
+    if (isGoalArchived(g)) continue;
     const lowerName = (g.name || '').trim().toLowerCase();
     const isEmergency = (g as any).is_emergency || lowerName.includes('emergency');
     const isCoreSavings = lowerName === 'savings' || lowerName === 'core savings';

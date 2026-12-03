@@ -12,6 +12,7 @@ import { Slider } from '@/components/ui/slider';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { formatCurrency, baseAmt } from '@/lib/financeUtils';
 import { computeMonthlyPotSchedule } from '@/lib/potPacingEngine';
+import { isGoalArchived } from '@/lib/goalArchive';
 import type { FinanceGoal, FinanceCategory, FinanceTransaction } from '@/hooks/useFinanceData';
 import type { FinanceAssumptions } from '@/hooks/useFinanceAssumptions';
 
@@ -97,10 +98,10 @@ export default function MonthlyPotPlanner({
   const [customPotPool, setCustomPotPool] = useState<string>('');
   const potPoolTotal = customPotPool !== '' ? Math.max(0, parseFloat(customPotPool) || 0) : defaultAvailableForPots;
 
-  // Allocatable goal pots (excluding savings stash)
+  // Allocatable goal pots (excluding savings stash and archived pots)
   const allocatablePots = useMemo(() => {
     return goals
-      .filter(g => !(g as any).is_stash && !g.name.toLowerCase().includes('stash'))
+      .filter(g => !(g as any).is_stash && !g.name.toLowerCase().includes('stash') && !isGoalArchived(g))
       .sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99) || a.name.localeCompare(b.name));
   }, [goals]);
 

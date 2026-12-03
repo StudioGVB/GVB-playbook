@@ -24,6 +24,7 @@ import {
 import { format, startOfMonth, endOfMonth } from 'date-fns';
 import { formatCurrency, baseAmt, parseUkDate } from '@/lib/financeUtils';
 import { resolveTripForTransaction } from '@/lib/tripEngine';
+import { isGoalArchived } from '@/lib/goalArchive';
 import type { FinanceGoal, FinanceTransaction, FinanceCategory, FinanceAccount } from '@/hooks/useFinanceData';
 import type { FinanceTrip } from '@/hooks/useFinanceTrips';
 import type { WeeklyBoost } from '@/hooks/useWeeklyBoosts';
@@ -255,6 +256,11 @@ export default function PotLinkedExpensesDialog({
                 <DialogTitle className="text-xl font-display font-black text-slate-900 tracking-tight">
                   {goal.name}
                 </DialogTitle>
+                {isGoalArchived(goal as any) && (
+                  <Badge variant="outline" className="text-[10px] font-bold uppercase tracking-wider text-slate-600 bg-slate-100 border-slate-300">
+                    Archived
+                  </Badge>
+                )}
                 <Badge variant="outline" className="text-[10px] font-bold uppercase tracking-wider text-slate-500 bg-white border-slate-200">
                   Linked Activity
                 </Badge>
