@@ -1,6 +1,8 @@
 import {
   addDays,
   differenceInCalendarDays,
+  endOfDay,
+  format,
   isSameDay,
   startOfDay,
 } from 'date-fns';
@@ -420,3 +422,241 @@ export function computeTripPoolStats(params: {
     needsSettlement,
   };
 }
+
+export interface PoolFundedTxEntry {
+  tx: FinanceTransaction;
+  kind: 'trip' | 'pot';
+  poolKey: string;
+  poolName: string;
+  tripId?: string | null;
+  goalId?: string | null;
+  color: string;
+  amountBase: number;
+  dateKey: string;
+}
+
+export interface PoolFundedDayBucket {
+  dateKey: string;
+  tripTotal: number;
+  potTotal: number;
+  total: number;
+  entries: PoolFundedTxEntry[];
+}
+
+export interface PoolFundedSummaryItem {
+  poolKey: string;
+  kind: 'trip' | 'pot';
+  poolName: string;
+  tripId?: string | null;
+  goalId?: string | null;
+  color: string;
+  totalSpentInRange: number;
+  txCount: number;
+  entries: PoolFundedTxEntry[];
+  poolRemainingBase: number | null;
+  poolTargetBase: number | null;
+}
+
+export interface PoolAndTripSpendRangeResult {
+  entries: PoolFundedTxEntry[];
+  byDayKey: Map<string, PoolFundedDayBucket>;
+  byPool: PoolFundedSummaryItem[];
+  totalTripSpend: number;
+  totalPotSpend: number;
+  totalPoolSpend: number;
+}
+
+/**
+ * Collects all Trip Pool and Savings Pot expenses within [startDate, endDate]
+ * so Weekly Budget and Monthly Report can display them in a distinct visual format
+ * WITHOUT dipping into weekly or monthly living budgets.
+ */
+export function computePoolAndTripSpendInRange(params: {
+  transactions: FinanceTransaction[];
+  trips: FinanceTrip[];
+  goals: FinanceGoal[];
+  startDate: Date;
+  endDate: Date;
+  convertToBase: (amount: number, currency: string) => number;
+  alreadyDeduplicated?: boolean;
+}): PoolAndTripSpendRangeResult {
+  const {
+    transactions,
+    trips,
+    goals,
+    startDate,
+    endDate,
+    convertToBase,
+    alreadyDeduplicated = false,
+  } = params;
+
+  const cleanedTxs = alreadyDeduplicated
+    ? transactions
+    : deduplicateTransactions(transactions).cleaned;
+
+  const rangeStart = startOfDay(startDate);
+  const rangeEnd = endOfDay(endDate);
+  const goalById = new Map(goals.map(g => [g.id, g]));
+
+  const entries: PoolFundedTxEntry[] = [];
+  const byDayKey = new Map<string, PoolFundedDayBucket>();
+  const byPoolMap = new Map<string, PoolFundedSummaryItem>();
+
+  for (const tx of cleanedTxs) {
+    if (isInternalTransferLike(tx)) continue;
+    if (tx.is_reimbursable) continue;
+    if (tx.is_fixed || (tx as any).fixed_expense_id) continue;
+
+    const isRefundCredit = tx.amount > 0 && Boolean((tx as any).is_refund);
+    if (tx.amount >= 0 && !isRefundCredit) continue;
+
+    const txDate = parseUkDate(tx.posted_at);
+    if (!txDate || isNaN(txDate.getTime())) continue;
+    if (txDate < rangeStart || txDate > rangeEnd) continue;
+
+    const dateKey = format(txDate, 'yyyy-MM-dd');
+    const matchedTrip = resolveTripForTransaction(tx, trips);
+    const txGoalId = (tx as any).goal_id as string | null | undefined;
+    const isManualTravel = Boolean((tx as any).is_travel_spend) && !isTxExcludedFromTrip(tx);
+
+    let entry: PoolFundedTxEntry | null = null;
+
+    if (matchedTrip) {
+      const linkedGoal = matchedTrip.goal_id ? goalById.get(matchedTrip.goal_id) || null : null;
+      entry = {
+        tx,
+        kind: 'trip',
+        poolKey: `trip:${matchedTrip.id}`,
+        poolName: matchedTrip.name || linkedGoal?.name || 'Holiday Trip',
+        tripId: matchedTrip.id,
+        goalId: matchedTrip.goal_id || null,
+        color: linkedGoal?.color || '#0ea5e9',
+        amountBase: tripTxNetBase(tx),
+        dateKey,
+      };
+    } else if (txGoalId) {
+      const goal = goalById.get(txGoalId) || null;
+      entry = {
+        tx,
+        kind: 'pot',
+        poolKey: `pot:${txGoalId}`,
+        poolName: goal?.name || 'Savings Pot',
+        tripId: null,
+        goalId: txGoalId,
+        color: goal?.color || '#6366f1',
+        amountBase: isRefundCredit ? -Math.abs(baseAmt(tx)) : Math.abs(baseAmt(tx)),
+        dateKey,
+      };
+    } else if (isManualTravel) {
+      entry = {
+        tx,
+        kind: 'trip',
+        poolKey: 'trip:travel',
+        poolName: 'Travel Pool',
+        tripId: null,
+        goalId: null,
+        color: '#0ea5e9',
+        amountBase: tripTxNetBase(tx),
+        dateKey,
+      };
+    }
+
+    if (!entry) continue;
+    entries.push(entry);
+
+    // Day bucket
+    const dayBucket = byDayKey.get(dateKey) || {
+      dateKey,
+      tripTotal: 0,
+      potTotal: 0,
+      total: 0,
+      entries: [],
+    };
+    if (entry.kind === 'trip') {
+      dayBucket.tripTotal += entry.amountBase;
+    } else {
+      dayBucket.potTotal += entry.amountBase;
+    }
+    dayBucket.total += entry.amountBase;
+    dayBucket.entries.push(entry);
+    byDayKey.set(dateKey, dayBucket);
+
+    // Pool summary
+    const poolSummary = byPoolMap.get(entry.poolKey) || {
+      poolKey: entry.poolKey,
+      kind: entry.kind,
+      poolName: entry.poolName,
+      tripId: entry.tripId,
+      goalId: entry.goalId,
+      color: entry.color,
+      totalSpentInRange: 0,
+      txCount: 0,
+      entries: [],
+      poolRemainingBase: null,
+      poolTargetBase: null,
+    };
+    poolSummary.totalSpentInRange += entry.amountBase;
+    poolSummary.txCount += 1;
+    poolSummary.entries.push(entry);
+    byPoolMap.set(entry.poolKey, poolSummary);
+  }
+
+  // Sort entries newest-first & clamp bucket totals at 0 for clean visual bars
+  entries.sort((a, b) => parseUkDate(b.tx.posted_at).getTime() - parseUkDate(a.tx.posted_at).getTime());
+
+  byDayKey.forEach((bucket) => {
+    bucket.tripTotal = Math.max(0, Math.round(bucket.tripTotal * 100) / 100);
+    bucket.potTotal = Math.max(0, Math.round(bucket.potTotal * 100) / 100);
+    bucket.total = Math.max(0, Math.round((bucket.tripTotal + bucket.potTotal) * 100) / 100);
+    bucket.entries.sort((a, b) => parseUkDate(b.tx.posted_at).getTime() - parseUkDate(a.tx.posted_at).getTime());
+  });
+
+  // Compute remaining pool balance for each grouped pool summary
+  const byPool = Array.from(byPoolMap.values()).map((item) => {
+    item.totalSpentInRange = Math.max(0, Math.round(item.totalSpentInRange * 100) / 100);
+    item.entries.sort((a, b) => parseUkDate(b.tx.posted_at).getTime() - parseUkDate(a.tx.posted_at).getTime());
+
+    if (item.kind === 'trip' && item.tripId) {
+      const trip = trips.find(t => t.id === item.tripId);
+      if (trip) {
+        const linkedGoal = trip.goal_id ? goalById.get(trip.goal_id) || null : null;
+        if (linkedGoal) {
+          const stats = computeTripPoolStats({
+            trip,
+            linkedGoal,
+            transactions: cleanedTxs,
+            allTrips: trips,
+            convertToBase,
+          });
+          item.poolRemainingBase = stats.poolRemainingClamped;
+          item.poolTargetBase = stats.totalFundedBudget;
+        }
+      }
+    } else if (item.kind === 'pot' && item.goalId) {
+      const goal = goalById.get(item.goalId);
+      if (goal) {
+        item.poolRemainingBase = Math.max(0, convertToBase(goal.assigned_amount || 0, goal.currency));
+        item.poolTargetBase = convertToBase(goal.target_amount || 0, goal.currency);
+      }
+    }
+
+    return item;
+  }).sort((a, b) => b.totalSpentInRange - a.totalSpentInRange);
+
+  const totalTripSpend = Math.round(
+    byPool.filter(p => p.kind === 'trip').reduce((s, p) => s + p.totalSpentInRange, 0) * 100
+  ) / 100;
+  const totalPotSpend = Math.round(
+    byPool.filter(p => p.kind === 'pot').reduce((s, p) => s + p.totalSpentInRange, 0) * 100
+  ) / 100;
+
+  return {
+    entries,
+    byDayKey,
+    byPool,
+    totalTripSpend,
+    totalPotSpend,
+    totalPoolSpend: Math.round((totalTripSpend + totalPotSpend) * 100) / 100,
+  };
+}
+

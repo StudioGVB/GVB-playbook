@@ -24,7 +24,7 @@ import { useWeeklyBoosts } from '@/hooks/useWeeklyBoosts';
 import { useFinanceTrips } from '@/hooks/useFinanceTrips';
 import { useWeekTypes } from '@/hooks/useWeekTypes';
 import { computePolicySnapshot, computeRequiredGoalSavingsMonthly, computeWeekVariableSpend, isInternalTransferTx, isInAnyTrip } from '@/lib/policyEngine';
-import { isTxInAnyTripSpend, tripTxNetBase } from '@/lib/tripEngine';
+import { isTxInAnyTripSpend, tripTxNetBase, computePoolAndTripSpendInRange, type PoolFundedSummaryItem } from '@/lib/tripEngine';
 import {
   computeMonthDailyAllowancePlan,
   computeMonthStashSweepSummary,
@@ -43,7 +43,7 @@ import {
   Lock, TrendingUp, TrendingDown, Minus, DollarSign,
   Pencil, Gauge, LayoutGrid, Sparkles,
   Award, MapPin, BarChart3, PiggyBank, Percent, CheckCircle2, Clock,
-  Flame, Calendar, Plane,
+  Flame, Calendar, Plane, Target,
 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -356,15 +356,20 @@ export default function FinanceMonthly() {
     return { essentialSpent, funSpent, fixedSpent, incomeTotal, variableCategoryBreakdown, paidFixedTxns, dailyData };
   }, [monthTxns, catMap, essentialCatIds, monthStart, isFixedTx, reimbursementsOn, trips]);
 
-  // Separate holiday spend total in this month (transparent visibility without distorting normal living spend)
-  const tripSpentMonth = useMemo(() => {
-    let total = 0;
-    for (const tx of monthTxns) {
-      if (!isTxInAnyTripSpend(tx, trips)) continue;
-      total += tripTxNetBase(tx);
-    }
-    return Math.max(0, Math.round(total * 100) / 100);
-  }, [monthTxns, trips]);
+  // Separate holiday & savings pot spend in this month (transparent visibility without distorting normal living spend)
+  const monthPoolSpend = useMemo(() => {
+    return computePoolAndTripSpendInRange({
+      transactions: dedupedAllTxns,
+      trips,
+      goals: finance.goals,
+      startDate: monthStart,
+      endDate: monthEnd,
+      convertToBase: finance.convertToBase,
+      alreadyDeduplicated: true,
+    });
+  }, [dedupedAllTxns, trips, finance.goals, monthStart, monthEnd, finance.convertToBase]);
+
+  const tripSpentMonth = monthPoolSpend.totalTripSpend;
 
   const variableSpent = essentialSpent + funSpent;
   const totalSpent = variableSpent + fixedSpent;
@@ -1101,6 +1106,8 @@ export default function FinanceMonthly() {
     };
   }, [monthStart, monthTxns, catMap, isFixedTx, essentialCatIds, trips]);
 
+  const [selectedMonthPoolSummary, setSelectedMonthPoolSummary] = useState<PoolFundedSummaryItem | null>(null);
+
   const selectedMonthlyDayDate = useMemo(() => {
     if (selectedDayNum === null) return null;
     return new Date(selectedMonth.getFullYear(), selectedMonth.getMonth(), selectedDayNum);
@@ -1125,6 +1132,24 @@ export default function FinanceMonthly() {
   const selectedMonthlyDayTotal = useMemo(() => {
     return selectedMonthlyDayTxns.reduce((sum, tx) => sum + Math.abs(baseAmt(tx)), 0);
   }, [selectedMonthlyDayTxns]);
+
+  const selectedMonthlyDayPoolBucket = useMemo(() => {
+    if (!selectedMonthlyDayDate) return null;
+    return monthPoolSpend.byDayKey.get(format(selectedMonthlyDayDate, 'yyyy-MM-dd')) || null;
+  }, [selectedMonthlyDayDate, monthPoolSpend]);
+
+  const handleMovePoolTxToNormalBudget = async (tx: any) => {
+    await finance.updateTransaction(tx.id, {
+      trip_id: null,
+      goal_id: null,
+      is_travel_spend: false,
+      raw: {
+        ...((tx.raw as any) || {}),
+        exclude_from_trip: true,
+      },
+    } as any);
+    toast.success('Moved back into your normal weekly & monthly living budget');
+  };
 
   // Known-brand dictionary for clean merchant names
   const BRAND_MAP: Array<{ match: RegExp; name: string }> = [
@@ -1205,7 +1230,15 @@ export default function FinanceMonthly() {
       .sort((a, b) => b.total - a.total);
   }, [selectedCategory, monthTxns, isFixedTx, trips]);
 
-  const maxDaily = Math.max(...dailyData.map(d => d.essential + d.fun), targetDailyVariable * 1.2, 1);
+  const maxDaily = Math.max(
+    ...dailyData.map((d, idx) => {
+      const dayDate = new Date(monthStart.getFullYear(), monthStart.getMonth(), idx + 1);
+      const poolDay = monthPoolSpend.byDayKey.get(format(dayDate, 'yyyy-MM-dd'));
+      return d.essential + d.fun + (poolDay?.total ?? 0);
+    }),
+    targetDailyVariable * 1.2,
+    1
+  );
 
   if (!allDataReady) {
     return (
@@ -2381,6 +2414,78 @@ export default function FinanceMonthly() {
                 </div>
               </div>
             </div>
+
+            {/* Separate 4th Panel: Funded from Trip & Savings Pools (Excluded from Monthly Living Budget) */}
+            {monthPoolSpend.byPool.length > 0 && (
+              <div className="pt-4 mt-2 border-t border-dashed border-sky-200/90 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span
+                      className="w-3.5 h-3.5 rounded-sm border border-dashed border-sky-500 shrink-0"
+                      style={{
+                        backgroundImage: 'repeating-linear-gradient(-45deg, rgba(14,165,233,0.78), rgba(14,165,233,0.78) 2px, rgba(224,242,254,0.95) 2px, rgba(224,242,254,0.95) 4px)',
+                      }}
+                    />
+                    <span className="text-xs font-display font-bold uppercase tracking-wider text-sky-900">
+                      Funded from Trip &amp; Savings Pools ({monthLabel})
+                    </span>
+                    <Badge variant="outline" className="text-[10px] px-2 py-0 border-dashed border-sky-300 bg-sky-50 text-sky-700 font-semibold">
+                      Excluded from Monthly Living Budget
+                    </Badge>
+                  </div>
+                  <span className="text-sm font-display font-black tabular-nums text-sky-900">
+                    {fmt(monthPoolSpend.totalPoolSpend)}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {monthPoolSpend.byPool.map((pool) => {
+                    const isTrip = pool.kind === 'trip';
+                    return (
+                      <button
+                        key={pool.poolKey}
+                        type="button"
+                        onClick={() => setSelectedMonthPoolSummary(pool)}
+                        className={cn(
+                          "flex items-center justify-between gap-3 p-3 rounded-xl border border-dashed text-left transition-all cursor-pointer",
+                          isTrip
+                            ? "bg-sky-50/60 border-sky-300/90 hover:bg-sky-50 hover:border-sky-400"
+                            : "bg-indigo-50/60 border-indigo-300/90 hover:bg-indigo-50 hover:border-indigo-400"
+                        )}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div
+                            className={cn(
+                              "w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border border-dashed",
+                              isTrip
+                                ? "bg-sky-100/80 border-sky-300 text-sky-700"
+                                : "bg-indigo-100/80 border-indigo-300 text-indigo-700"
+                            )}
+                          >
+                            {isTrip ? <Plane className="w-4 h-4" /> : <Target className="w-4 h-4" />}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-900 truncate">{pool.poolName}</p>
+                            <p className="text-[10px] text-slate-500 truncate">
+                              {pool.txCount} {pool.txCount === 1 ? 'expense' : 'expenses'}
+                              {pool.poolRemainingBase !== null ? ` · ${fmt(pool.poolRemainingBase)} left` : ''}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <span className={cn("text-sm font-display font-black tabular-nums block", isTrip ? "text-sky-800" : "text-indigo-800")}>
+                            {fmt(pool.totalSpentInRange)}
+                          </span>
+                          <span className="text-[10px] font-semibold text-slate-400">
+                            Inspect →
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* BLOCK 4: MONTHLY SPENDING HEATMAP & HABIT TRENDS */}
@@ -2402,13 +2507,19 @@ export default function FinanceMonthly() {
                     )}
                   </div>
                   <div>
-                    <h3 className="text-base sm:text-lg font-display font-bold text-slate-900 flex items-center gap-2">
-                      {dailyViewMode === 'heatmap' ? 'Monthly Spending Heatmap' : 'Daily Variable Spending Timeline'}
+                    <h3 className="text-base sm:text-lg font-display font-bold text-slate-900 flex items-center gap-2 flex-wrap">
+                      <span>{dailyViewMode === 'heatmap' ? 'Monthly Spending Heatmap' : 'Daily Variable Spending Timeline'}</span>
+                      {monthPoolSpend.totalPoolSpend > 0 && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-sky-700 bg-sky-50 border border-dashed border-sky-300 px-2 py-0.5 rounded-full tabular-nums">
+                          <Plane className="w-2.5 h-2.5" />
+                          +{fmt(monthPoolSpend.totalPoolSpend)} from pools (excl.)
+                        </span>
+                      )}
                     </h3>
                     <p className="text-xs text-slate-500">
                       {dailyViewMode === 'heatmap'
-                        ? `Red intensity reflects heavier spending days · Click any day to inspect · Target: ${fmt(targetDailyVariable)}/day`
-                        : `Daily variable burn by category · Click any day to inspect · Target: ${fmt(targetDailyVariable)}/day`}
+                        ? `Red intensity reflects normal budget spend · Dashed blue badges show trip/pool spend · Target: ${fmt(targetDailyVariable)}/day`
+                        : `Daily variable burn by category · Striped bars show trip/pool spend (excl.) · Target: ${fmt(targetDailyVariable)}/day`}
                     </p>
                   </div>
                 </div>
@@ -2483,6 +2594,11 @@ export default function FinanceMonthly() {
                         day.dayNum === new Date().getDate();
                       const isSelected = selectedDayNum === day.dayNum;
                       const isTopSpike = heatmapData.topSpikeDayNums.has(day.dayNum) && day.total > 0;
+                      const dayKey = format(day.date, 'yyyy-MM-dd');
+                      const poolDay = monthPoolSpend.byDayKey.get(dayKey);
+                      const hasPoolSpend = Boolean(poolDay && poolDay.total > 0);
+                      const isPoolOnlyDay = heatLevel === 0 && hasPoolSpend;
+                      const isTripDayPool = Boolean(poolDay && poolDay.tripTotal > 0);
 
                       return (
                         <div
@@ -2490,8 +2606,11 @@ export default function FinanceMonthly() {
                           onClick={() => setSelectedDayNum(day.dayNum)}
                           className={cn(
                             "relative rounded-xl sm:rounded-2xl p-2 sm:p-2.5 min-h-[66px] sm:min-h-[82px] flex flex-col justify-between transition-all cursor-pointer group border select-none",
-                            // Heat Color Mapping
-                            heatLevel === 0 && "bg-slate-50/80 border-slate-200/70 text-slate-500 hover:bg-slate-100 hover:border-slate-300",
+                            // Heat Color Mapping (Pool-only days get distinct dashed sky/indigo format!)
+                            isPoolOnlyDay && (isTripDayPool
+                              ? "bg-sky-50/75 border-dashed border-sky-300 text-sky-900 hover:bg-sky-100/70 hover:border-sky-400"
+                              : "bg-indigo-50/75 border-dashed border-indigo-300 text-indigo-900 hover:bg-indigo-100/70 hover:border-indigo-400"),
+                            !isPoolOnlyDay && heatLevel === 0 && "bg-slate-50/80 border-slate-200/70 text-slate-500 hover:bg-slate-100 hover:border-slate-300",
                             heatLevel === 1 && "bg-rose-50 border-rose-200 text-rose-900 hover:bg-rose-100 hover:border-rose-300 shadow-2xs",
                             heatLevel === 2 && "bg-rose-100/90 border-rose-300 text-rose-950 hover:bg-rose-200 hover:border-rose-400 shadow-xs",
                             heatLevel === 3 && "bg-rose-300 border-rose-400 text-rose-950 font-medium hover:bg-rose-400 hover:border-rose-500 shadow-xs",
@@ -2501,13 +2620,13 @@ export default function FinanceMonthly() {
                             isSelected && "ring-2 ring-[#FF2EB8] shadow-md scale-[1.02] z-10",
                             isToday && !isSelected && "ring-2 ring-purple-500/80"
                           )}
-                          title={`${format(day.date, 'EEEE, d MMMM')}: ${fmt(day.total)}${day.txCount > 0 ? ` (${day.txCount} txs)` : ''}${day.topMerchant ? ` · Largest: ${day.topMerchant}` : ''}`}
+                          title={`${format(day.date, 'EEEE, d MMMM')}: ${fmt(day.total)} budget${day.txCount > 0 ? ` (${day.txCount} txs)` : ''}${hasPoolSpend ? ` · +${fmt(poolDay!.total)} from ${isTripDayPool ? 'trip' : 'savings'} pool (excluded)` : ''}${day.topMerchant ? ` · Largest: ${day.topMerchant}` : ''}`}
                         >
                           {/* Day Header */}
                           <div className="flex items-center justify-between">
                             <span className={cn(
                               "text-xs sm:text-sm font-display font-bold leading-none",
-                              heatLevel >= 4 ? "text-white" : heatLevel >= 2 ? "text-rose-950" : "text-slate-700",
+                              heatLevel >= 4 ? "text-white" : heatLevel >= 2 ? "text-rose-950" : isPoolOnlyDay ? (isTripDayPool ? "text-sky-900" : "text-indigo-900") : "text-slate-700",
                               isToday && "text-purple-600 font-black"
                             )}>
                               {day.dayNum}
@@ -2533,19 +2652,52 @@ export default function FinanceMonthly() {
                           </div>
 
                           {/* Day Spend & Count */}
-                          <div className="mt-1">
-                            <div className={cn(
-                              "text-xs sm:text-sm font-display font-black tabular-nums leading-tight truncate",
-                              heatLevel >= 4 ? "text-white" : heatLevel >= 1 ? "text-rose-950" : "text-slate-400 font-medium"
-                            )}>
-                              {day.total > 0 ? fmt(day.total) : '£0'}
-                            </div>
-                            <div className={cn(
-                              "text-[9px] sm:text-[10px] truncate leading-none mt-0.5",
-                              heatLevel >= 4 ? "text-rose-100" : "text-slate-500"
-                            )}>
-                              {day.txCount > 0 ? `${day.txCount} tx${day.txCount > 1 ? 's' : ''}` : 'No spend'}
-                            </div>
+                          <div className="mt-1 space-y-0.5">
+                            {isPoolOnlyDay ? (
+                              <>
+                                <div className={cn(
+                                  "text-[11px] sm:text-xs font-display font-black tabular-nums leading-tight truncate flex items-center gap-0.5",
+                                  isTripDayPool ? "text-sky-800" : "text-indigo-800"
+                                )}>
+                                  <span>{isTripDayPool ? '✈' : '🎯'}</span>
+                                  <span>{fmt(poolDay!.total)}</span>
+                                </div>
+                                <div className={cn("text-[9px] truncate leading-none font-semibold", isTripDayPool ? "text-sky-600" : "text-indigo-600")}>
+                                  {poolDay!.entries.length} pool tx{poolDay!.entries.length > 1 ? 's' : ''}
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <div className={cn(
+                                  "text-xs sm:text-sm font-display font-black tabular-nums leading-tight truncate",
+                                  heatLevel >= 4 ? "text-white" : heatLevel >= 1 ? "text-rose-950" : "text-slate-400 font-medium"
+                                )}>
+                                  {day.total > 0 ? fmt(day.total) : '£0'}
+                                </div>
+                                {hasPoolSpend ? (
+                                  <div
+                                    className={cn(
+                                      "inline-flex items-center gap-0.5 text-[8.5px] font-bold px-1 py-0.5 rounded border border-dashed leading-none truncate max-w-full",
+                                      heatLevel >= 4
+                                        ? "bg-white/20 border-white/60 text-white"
+                                        : isTripDayPool
+                                        ? "bg-sky-50 border-sky-300 text-sky-800"
+                                        : "bg-indigo-50 border-indigo-300 text-indigo-800"
+                                    )}
+                                  >
+                                    <span>{isTripDayPool ? '✈' : '🎯'}</span>
+                                    <span className="tabular-nums">{fmt(poolDay!.total)}</span>
+                                  </div>
+                                ) : (
+                                  <div className={cn(
+                                    "text-[9px] sm:text-[10px] truncate leading-none mt-0.5",
+                                    heatLevel >= 4 ? "text-rose-100" : "text-slate-500"
+                                  )}>
+                                    {day.txCount > 0 ? `${day.txCount} tx${day.txCount > 1 ? 's' : ''}` : 'No spend'}
+                                  </div>
+                                )}
+                              </>
+                            )}
                           </div>
                         </div>
                       );
@@ -2582,6 +2734,10 @@ export default function FinanceMonthly() {
                       <div className="flex items-center gap-1">
                         <div className="w-3.5 h-3.5 rounded bg-red-600 border border-red-700 text-white flex items-center justify-center text-[8px] font-black">🔥</div>
                         <span className="text-[11px] text-red-700 font-bold">Peak Spike</span>
+                      </div>
+                      <div className="flex items-center gap-1 pl-1.5 border-l border-slate-200">
+                        <div className="w-3.5 h-3.5 rounded bg-sky-50 border border-dashed border-sky-400 text-sky-700 flex items-center justify-center text-[8px] font-bold">✈</div>
+                        <span className="text-[11px] text-sky-700 font-semibold">Trip / Pool (Excl.)</span>
                       </div>
                     </div>
                   </div>
@@ -2728,6 +2884,28 @@ export default function FinanceMonthly() {
                         <div className="w-2.5 h-2.5 rounded-xs bg-emerald-500 shadow-2xs" />
                         <span className="text-slate-700 font-medium">Fun Money</span>
                       </div>
+                      {monthPoolSpend.totalTripSpend > 0 && (
+                        <div className="flex items-center gap-1.5">
+                          <div
+                            className="w-2.5 h-2.5 rounded-xs border border-dashed border-sky-500"
+                            style={{
+                              backgroundImage: 'repeating-linear-gradient(-45deg, rgba(14,165,233,0.78), rgba(14,165,233,0.78) 2px, rgba(224,242,254,0.95) 2px, rgba(224,242,254,0.95) 4px)',
+                            }}
+                          />
+                          <span className="text-sky-700 font-medium">Trip Pool (Excl.)</span>
+                        </div>
+                      )}
+                      {monthPoolSpend.totalPotSpend > 0 && (
+                        <div className="flex items-center gap-1.5">
+                          <div
+                            className="w-2.5 h-2.5 rounded-xs border border-dashed border-indigo-500"
+                            style={{
+                              backgroundImage: 'repeating-linear-gradient(-45deg, rgba(99,102,241,0.75), rgba(99,102,241,0.75) 2px, rgba(224,231,255,0.95) 2px, rgba(224,231,255,0.95) 4px)',
+                            }}
+                          />
+                          <span className="text-indigo-700 font-medium">Savings Pot (Excl.)</span>
+                        </div>
+                      )}
                       {targetDailyVariable > 0 && (
                         <div className="flex items-center gap-1.5">
                           <div className="w-3.5 border-b-2 border-dashed border-amber-500" />
@@ -2760,13 +2938,20 @@ export default function FinanceMonthly() {
                           {dailyData.map((day, i) => {
                             const dayNum = i + 1;
                             const total = day.essential + day.fun;
+                            const dayDate = new Date(monthStart.getFullYear(), monthStart.getMonth(), dayNum);
+                            const poolDay = monthPoolSpend.byDayKey.get(format(dayDate, 'yyyy-MM-dd'));
+                            const tripAmt = poolDay?.tripTotal ?? 0;
+                            const potAmt = poolDay?.potTotal ?? 0;
+                            const poolTotal = poolDay?.total ?? 0;
+
                             const essH = total > 0 ? (day.essential / maxDaily) * 100 : 0;
                             const funH = total > 0 ? (day.fun / maxDaily) * 100 : 0;
+                            const tripH = tripAmt > 0 ? (tripAmt / maxDaily) * 100 : 0;
+                            const potH = potAmt > 0 ? (potAmt / maxDaily) * 100 : 0;
                             const isToday = monthStart.getMonth() === new Date().getMonth() &&
                               monthStart.getFullYear() === new Date().getFullYear() &&
                               dayNum === new Date().getDate();
                             const isSelected = selectedDayNum === dayNum;
-                            const dayDate = new Date(monthStart.getFullYear(), monthStart.getMonth(), dayNum);
                             const isWeekend = dayDate.getDay() === 0 || dayDate.getDay() === 6;
 
                             return (
@@ -2785,6 +2970,32 @@ export default function FinanceMonthly() {
                                   >
                                     {/* Uniform fixed-width bar track (eliminates thickness differences) */}
                                     <div className="w-2.5 sm:w-3 h-full rounded-t-sm bg-slate-100/90 flex flex-col justify-end overflow-hidden group-hover:bg-slate-200/70 transition-colors">
+                                      {potH > 0 && (
+                                        <div
+                                          className={cn(
+                                            "w-full border border-dashed border-indigo-500/80 transition-all duration-200 group-hover:brightness-105",
+                                            (tripH <= 0 && total > 0) && "mb-0.5"
+                                          )}
+                                          style={{
+                                            height: `${potH}%`,
+                                            minHeight: 4,
+                                            backgroundImage: 'repeating-linear-gradient(-45deg, rgba(99,102,241,0.75), rgba(99,102,241,0.75) 3px, rgba(224,231,255,0.95) 3px, rgba(224,231,255,0.95) 6px)',
+                                          }}
+                                        />
+                                      )}
+                                      {tripH > 0 && (
+                                        <div
+                                          className={cn(
+                                            "w-full border border-dashed border-sky-500/85 transition-all duration-200 group-hover:brightness-105",
+                                            total > 0 && "mb-0.5"
+                                          )}
+                                          style={{
+                                            height: `${tripH}%`,
+                                            minHeight: 4,
+                                            backgroundImage: 'repeating-linear-gradient(-45deg, rgba(14,165,233,0.78), rgba(14,165,233,0.78) 3px, rgba(224,242,254,0.95) 3px, rgba(224,242,254,0.95) 6px)',
+                                          }}
+                                        />
+                                      )}
                                       {funH > 0 && (
                                         <div
                                           className="w-full bg-emerald-500 transition-all duration-200 group-hover:brightness-110"
@@ -2804,7 +3015,7 @@ export default function FinanceMonthly() {
                                 <TooltipContent
                                   side="top"
                                   sideOffset={8}
-                                  className="bg-slate-900 text-white text-xs p-3 shadow-xl border-slate-800 rounded-xl z-50 pointer-events-none min-w-[170px]"
+                                  className="bg-slate-900 text-white text-xs p-3 shadow-xl border-slate-800 rounded-xl z-50 pointer-events-none min-w-[190px]"
                                 >
                                   <div className="space-y-1.5">
                                     <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-1.5">
@@ -2817,7 +3028,7 @@ export default function FinanceMonthly() {
                                     </div>
 
                                     <div className="flex items-baseline justify-between pt-0.5">
-                                      <span className="text-slate-400 text-[11px]">Total Spent:</span>
+                                      <span className="text-slate-400 text-[11px]">Budget Spend:</span>
                                       <span className="text-base font-black text-white tabular-nums">
                                         {fmt(total)}
                                       </span>
@@ -2840,6 +3051,27 @@ export default function FinanceMonthly() {
                                       </div>
                                     </div>
 
+                                    {poolTotal > 0 && (
+                                      <div className="text-[11px] space-y-1 pt-1.5 border-t border-dashed border-sky-800">
+                                        {tripAmt > 0 && (
+                                          <div className="flex items-center justify-between gap-3 text-sky-300">
+                                            <span className="flex items-center gap-1.5 font-semibold">
+                                              ✈ Trip Pool (excl.):
+                                            </span>
+                                            <span className="font-bold tabular-nums">{fmt(tripAmt)}</span>
+                                          </div>
+                                        )}
+                                        {potAmt > 0 && (
+                                          <div className="flex items-center justify-between gap-3 text-indigo-300">
+                                            <span className="flex items-center gap-1.5 font-semibold">
+                                              🎯 Savings Pot (excl.):
+                                            </span>
+                                            <span className="font-bold tabular-nums">{fmt(potAmt)}</span>
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
+
                                     {targetDailyVariable > 0 && (
                                       <div className="text-[10px] pt-1.5 border-t border-slate-800 text-slate-400">
                                         {total > targetDailyVariable ? (
@@ -2852,6 +3084,8 @@ export default function FinanceMonthly() {
                                             <span>Under target:</span>
                                             <span className="tabular-nums">-{fmt(targetDailyVariable - total)}</span>
                                           </span>
+                                        ) : poolTotal > 0 ? (
+                                          <span className="text-sky-300 italic">£0 budget burn · funded by pool</span>
                                         ) : (
                                           <span className="text-slate-400 italic">£0 spend · zero burn day</span>
                                         )}
@@ -3152,94 +3386,272 @@ export default function FinanceMonthly() {
       <Dialog open={selectedDayNum !== null} onOpenChange={(open) => { if (!open) setSelectedDayNum(null); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="flex items-center justify-between pr-4">
+            <DialogTitle className="flex items-center justify-between pr-4 gap-2 flex-wrap">
               <span className="flex items-center gap-2 text-base font-bold">
                 {selectedMonthlyDayDate && format(selectedMonthlyDayDate, 'EEEE, d MMMM yyyy')}
               </span>
-              <Badge variant="secondary" className="font-bold font-mono text-xs px-2.5 py-0.5">
-                {fmt(selectedMonthlyDayTotal)}
-              </Badge>
+              <div className="flex items-center gap-1.5">
+                <Badge variant="secondary" className="font-bold font-mono text-xs px-2.5 py-0.5">
+                  {fmt(selectedMonthlyDayTotal)}
+                </Badge>
+                {selectedMonthlyDayPoolBucket && selectedMonthlyDayPoolBucket.total > 0 && (
+                  <Badge variant="outline" className="font-bold font-mono text-xs px-2 py-0.5 border-dashed border-sky-400 bg-sky-50 text-sky-800">
+                    ✈ {fmt(selectedMonthlyDayPoolBucket.total)}
+                  </Badge>
+                )}
+              </div>
             </DialogTitle>
             <DialogDescription>
-              {selectedMonthlyDayTxns.length === 0
-                ? 'No variable spending transactions recorded on this day.'
-                : `${selectedMonthlyDayTxns.length} transaction${selectedMonthlyDayTxns.length > 1 ? 's' : ''}`}
+              {selectedMonthlyDayTxns.length === 0 && (!selectedMonthlyDayPoolBucket || selectedMonthlyDayPoolBucket.entries.length === 0)
+                ? 'No spending transactions recorded on this day.'
+                : `${selectedMonthlyDayTxns.length} monthly budget tx${selectedMonthlyDayTxns.length === 1 ? '' : 's'}${selectedMonthlyDayPoolBucket && selectedMonthlyDayPoolBucket.entries.length > 0 ? ` · ${selectedMonthlyDayPoolBucket.entries.length} pool-funded tx${selectedMonthlyDayPoolBucket.entries.length === 1 ? '' : 's'}` : ''}`}
             </DialogDescription>
           </DialogHeader>
 
           <ScrollArea className="max-h-[60vh] -mr-4 pr-4">
-            <div className="space-y-2 py-2">
-              {selectedMonthlyDayTxns.length === 0 ? (
+            <div className="space-y-4 py-2">
+              {selectedMonthlyDayTxns.length === 0 && (!selectedMonthlyDayPoolBucket || selectedMonthlyDayPoolBucket.entries.length === 0) ? (
                 <div className="text-center py-6 text-slate-400 text-sm">
                   No spending recorded for this day.
                 </div>
               ) : (
-                selectedMonthlyDayTxns.map((tx) => {
-                  const cat = catMap.get(tx.category_id || '');
-                  const isEssential = essentialCatIds.has(tx.category_id || '');
-                  const amt = Math.abs(baseAmt(tx));
-                  return (
-                    <div
-                      key={tx.id}
-                      className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-100 hover:border-slate-200 transition-colors"
-                    >
-                      <div className="flex flex-col gap-1 min-w-0 pr-3">
-                        <span className="text-sm font-semibold text-slate-900 truncate">
-                          {tx.merchant || tx.description || 'Expense'}
-                        </span>
-                        <div className="flex items-center gap-1.5 flex-wrap text-[11px] mt-0.5">
-                          <Select
-                            value={tx.category_id || '__uncategorised'}
-                            onValueChange={async (newCatId) => {
-                              const targetCatId = newCatId === '__uncategorised' ? null : newCatId;
-                              await finance.updateTransaction(tx.id, { category_id: targetCatId } as any);
-                              toast.success('Category updated');
-                            }}
-                          >
-                            <SelectTrigger className="h-6.5 text-[11px] border border-slate-200 bg-white shadow-none px-2 rounded-lg gap-1 focus:ring-1">
-                              <div className="flex items-center gap-1.5 truncate max-w-[150px]">
-                                {cat ? (
-                                  <>
-                                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: cat.color || '#888' }} />
-                                    <span className="truncate font-medium text-slate-700">{cat.name}</span>
-                                  </>
-                                ) : (
-                                  <span className="text-slate-400 font-medium">Uncategorised</span>
-                                )}
-                              </div>
-                            </SelectTrigger>
-                            <SelectContent className="max-h-56 z-[100]">
-                              <SelectItem value="__uncategorised">
-                                <span className="text-slate-400 font-medium">Uncategorised</span>
-                              </SelectItem>
-                              {finance.categories.map((c) => (
-                                <SelectItem key={c.id} value={c.id}>
-                                  <div className="flex items-center gap-2">
-                                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: c.color || '#888' }} />
-                                    <span className="font-medium">{c.name}</span>
-                                  </div>
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                          <span
-                            className={`inline-block px-2 py-0.5 rounded-full font-bold text-[10px] uppercase ${
-                              isEssential ? 'bg-purple-100 text-purple-700' : 'bg-emerald-100 text-emerald-700'
-                            }`}
-                          >
-                            {isEssential ? 'Essential' : 'Fun'}
-                          </span>
+                <>
+                  {selectedMonthlyDayTxns.length > 0 ? (
+                    <div className="space-y-2">
+                      {selectedMonthlyDayPoolBucket && selectedMonthlyDayPoolBucket.entries.length > 0 && (
+                        <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500 px-1">
+                          <span>Counted in Monthly Budget</span>
+                          <span className="tabular-nums text-slate-700">{fmt(selectedMonthlyDayTotal)}</span>
                         </div>
-                      </div>
-                      <div className="text-right">
-                        <span className="text-sm font-bold tabular-nums text-slate-900">
-                          {fmt(amt)}
+                      )}
+                      {selectedMonthlyDayTxns.map((tx) => {
+                        const cat = catMap.get(tx.category_id || '');
+                        const isEssential = essentialCatIds.has(tx.category_id || '');
+                        const amt = Math.abs(baseAmt(tx));
+                        const txCur = (tx.currency || baseCurrency).toUpperCase();
+                        const isForeign = txCur !== baseCurrency;
+                        const nativeAmt = Math.abs(Number(tx.amount) || 0);
+                        return (
+                          <div
+                            key={tx.id}
+                            className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-100 hover:border-slate-200 transition-colors"
+                          >
+                            <div className="flex flex-col gap-1 min-w-0 pr-3">
+                              <span className="text-sm font-semibold text-slate-900 truncate">
+                                {tx.merchant || tx.description || 'Expense'}
+                              </span>
+                              <div className="flex items-center gap-1.5 flex-wrap text-[11px] mt-0.5">
+                                <Select
+                                  value={tx.category_id || '__uncategorised'}
+                                  onValueChange={async (newCatId) => {
+                                    const targetCatId = newCatId === '__uncategorised' ? null : newCatId;
+                                    await finance.updateTransaction(tx.id, { category_id: targetCatId } as any);
+                                    toast.success('Category updated');
+                                  }}
+                                >
+                                  <SelectTrigger className="h-6.5 text-[11px] border border-slate-200 bg-white shadow-none px-2 rounded-lg gap-1 focus:ring-1">
+                                    <div className="flex items-center gap-1.5 truncate max-w-[150px]">
+                                      {cat ? (
+                                        <>
+                                          <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: cat.color || '#888' }} />
+                                          <span className="truncate font-medium text-slate-700">{cat.name}</span>
+                                        </>
+                                      ) : (
+                                        <span className="text-slate-400 font-medium">Uncategorised</span>
+                                      )}
+                                    </div>
+                                  </SelectTrigger>
+                                  <SelectContent className="max-h-56 z-[100]">
+                                    <SelectItem value="__uncategorised">
+                                      <span className="text-slate-400 font-medium">Uncategorised</span>
+                                    </SelectItem>
+                                    {finance.categories.map((c) => (
+                                      <SelectItem key={c.id} value={c.id}>
+                                        <div className="flex items-center gap-2">
+                                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: c.color || '#888' }} />
+                                          <span className="font-medium">{c.name}</span>
+                                        </div>
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                                <span
+                                  className={`inline-block px-2 py-0.5 rounded-full font-bold text-[10px] uppercase ${
+                                    isEssential ? 'bg-purple-100 text-purple-700' : 'bg-emerald-100 text-emerald-700'
+                                  }`}
+                                >
+                                  {isEssential ? 'Essential' : 'Fun'}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="text-right flex flex-col items-end shrink-0">
+                              <span className="text-sm font-bold tabular-nums text-slate-900">
+                                {fmt(amt)}
+                              </span>
+                              {isForeign && (
+                                <span className="text-[11px] font-medium text-slate-500 tabular-nums">
+                                  {formatCurrency(nativeAmt, txCur)} {txCur}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-100 text-xs text-slate-500 flex items-center justify-between">
+                      <span>Monthly Living Budget impact on this day</span>
+                      <span className="font-bold text-emerald-700 tabular-nums">{fmt(0)} ✓</span>
+                    </div>
+                  )}
+
+                  {selectedMonthlyDayPoolBucket && selectedMonthlyDayPoolBucket.entries.length > 0 && (
+                    <div className="space-y-2 pt-2 border-t border-dashed border-sky-200">
+                      <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-sky-800 px-1">
+                        <span className="flex items-center gap-1.5">
+                          <Plane className="w-3 h-3 text-sky-600" />
+                          Funded from Pool · Not deducted from monthly cap
                         </span>
+                        <span className="tabular-nums">{fmt(selectedMonthlyDayPoolBucket.total)}</span>
+                      </div>
+                      {selectedMonthlyDayPoolBucket.entries.map((entry) => {
+                        const tx = entry.tx;
+                        const isTrip = entry.kind === 'trip';
+                        const isRefund = entry.amountBase < 0;
+                        const txCur = (tx.currency || baseCurrency).toUpperCase();
+                        const isForeign = txCur !== baseCurrency;
+                        const nativeAmt = Math.abs(Number(tx.amount) || 0);
+                        return (
+                          <div
+                            key={tx.id}
+                            className={cn(
+                              "flex items-center justify-between p-3 rounded-xl border border-dashed transition-colors",
+                              isTrip
+                                ? "bg-sky-50/70 border-sky-300/90"
+                                : "bg-indigo-50/70 border-indigo-300/90"
+                            )}
+                          >
+                            <div className="flex flex-col gap-1 min-w-0 pr-3">
+                              <span className="text-sm font-semibold text-slate-900 truncate">
+                                {tx.merchant || tx.description || 'Pool Expense'}
+                              </span>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span
+                                  className={cn(
+                                    "inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold text-[10px]",
+                                    isTrip
+                                      ? "bg-sky-100 text-sky-800 border border-sky-200"
+                                      : "bg-indigo-100 text-indigo-800 border border-indigo-200"
+                                  )}
+                                >
+                                  {isTrip ? '✈' : '🎯'} {entry.poolName}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleMovePoolTxToNormalBudget(tx)}
+                                  className="text-[10px] font-semibold text-slate-500 hover:text-[#FF2EB8] underline underline-offset-2 transition-colors cursor-pointer"
+                                  title="Detach from this trip/pool so it counts in your normal weekly & monthly living budget instead"
+                                >
+                                  Count in monthly budget instead
+                                </button>
+                              </div>
+                            </div>
+                            <div className="text-right flex flex-col items-end shrink-0">
+                              <span className={cn("text-sm font-bold tabular-nums", isRefund ? "text-emerald-700" : isTrip ? "text-sky-900" : "text-indigo-900")}>
+                                {isRefund ? `−${fmt(Math.abs(entry.amountBase))}` : fmt(entry.amountBase)}
+                              </span>
+                              {isForeign && (
+                                <span className="text-[11px] font-medium text-slate-500 tabular-nums">
+                                  {formatCurrency(nativeAmt, txCur)} {txCur}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </ScrollArea>
+        </DialogContent>
+      </Dialog>
+
+      {/* Monthly Pool Spend Drill-Down Dialog */}
+      <Dialog open={!!selectedMonthPoolSummary} onOpenChange={(open) => { if (!open) setSelectedMonthPoolSummary(null); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center justify-between pr-4 gap-2">
+              <span className="flex items-center gap-2 text-base font-bold">
+                {selectedMonthPoolSummary?.kind === 'trip' ? (
+                  <Plane className="w-4 h-4 text-sky-600" />
+                ) : (
+                  <Target className="w-4 h-4 text-indigo-600" />
+                )}
+                {selectedMonthPoolSummary?.poolName} · {monthLabel}
+              </span>
+              <Badge variant="outline" className="font-bold font-mono text-xs px-2.5 py-0.5 border-dashed border-sky-400 bg-sky-50 text-sky-800">
+                {selectedMonthPoolSummary ? fmt(selectedMonthPoolSummary.totalSpentInRange) : fmt(0)}
+              </Badge>
+            </DialogTitle>
+            <DialogDescription>
+              Funded directly from this pool · £0.00 deducted from your monthly living budget
+              {selectedMonthPoolSummary?.poolRemainingBase != null
+                ? ` · ${fmt(selectedMonthPoolSummary.poolRemainingBase)} left in pool`
+                : ''}
+            </DialogDescription>
+          </DialogHeader>
+          <ScrollArea className="max-h-[60vh] -mr-4 pr-4">
+            <div className="space-y-2 py-2">
+              {selectedMonthPoolSummary?.entries.map((entry) => {
+                const tx = entry.tx;
+                const isTrip = entry.kind === 'trip';
+                const isRefund = entry.amountBase < 0;
+                const txCur = (tx.currency || baseCurrency).toUpperCase();
+                const isForeign = txCur !== baseCurrency;
+                const nativeAmt = Math.abs(Number(tx.amount) || 0);
+                return (
+                  <div
+                    key={tx.id}
+                    className={cn(
+                      "flex items-center justify-between p-3 rounded-xl border border-dashed",
+                      isTrip ? "bg-sky-50/70 border-sky-300/90" : "bg-indigo-50/70 border-indigo-300/90"
+                    )}
+                  >
+                    <div className="min-w-0 pr-3">
+                      <p className="text-sm font-semibold text-slate-900 truncate">
+                        {tx.merchant || tx.description || 'Pool Expense'}
+                      </p>
+                      <div className="flex items-center gap-2 mt-0.5">
+                        <span className="text-[11px] text-slate-500">
+                          {format(parseUkDate(tx.posted_at), 'EEE, d MMM')}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await handleMovePoolTxToNormalBudget(tx);
+                            setSelectedMonthPoolSummary(null);
+                          }}
+                          className="text-[10px] font-semibold text-slate-500 hover:text-[#FF2EB8] underline underline-offset-2 cursor-pointer"
+                        >
+                          Move to monthly budget
+                        </button>
                       </div>
                     </div>
-                  );
-                })
-              )}
+                    <div className="text-right shrink-0">
+                      <span className={cn("text-sm font-bold tabular-nums block", isRefund ? "text-emerald-700" : "text-slate-900")}>
+                        {isRefund ? `−${fmt(Math.abs(entry.amountBase))}` : fmt(entry.amountBase)}
+                      </span>
+                      {isForeign && (
+                        <span className="text-[11px] text-slate-500 tabular-nums">
+                          {formatCurrency(nativeAmt, txCur)} {txCur}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </ScrollArea>
         </DialogContent>
