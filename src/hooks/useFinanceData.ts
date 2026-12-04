@@ -1306,13 +1306,21 @@ export function useFinanceDataState() {
 
   const addGoal = async (goal: { name: string; description?: string | null; target_amount: number; currency: string; start_date?: string | null; deadline?: string; priority?: number; safety_mode?: string; assigned_amount?: number; color?: string }) => {
     if (!user) return null;
-    // Prevent duplicate permanent Savings Stash rows from ever being created
+    // Prevent duplicate permanent Savings Stash or Emergency Fund rows from ever being created
     const wantsStash = (goal as any).is_stash === true || /stash/i.test(goal.name || '');
     if (wantsStash) {
       const existingStash = goals.find(g => (g as any).is_stash === true || /stash/i.test(g.name || ''));
       if (existingStash) {
         console.warn('[addGoal] Blocked duplicate Savings Stash creation; returning existing stash:', existingStash.id);
         return existingStash;
+      }
+    }
+    const wantsEmergency = (goal as any).is_emergency === true || /emergency/i.test(goal.name || '');
+    if (wantsEmergency) {
+      const existingEm = goals.find(g => (g as any).is_emergency === true || /emergency/i.test(g.name || ''));
+      if (existingEm) {
+        console.warn('[addGoal] Blocked duplicate Emergency Fund creation; returning existing reserve:', existingEm.id);
+        return existingEm;
       }
     }
     const { data, error } = await supabase.from('finance_goals').insert({ user_id: user.id, ...goal }).select().single();
@@ -1325,15 +1333,24 @@ export function useFinanceDataState() {
   const deleteGoal = async (id: string, options?: { allowSystemDuplicate?: boolean }): Promise<boolean> => {
     const existing = goals.find(g => g.id === id);
     const isStash = Boolean(existing && ((existing as any).is_stash || /stash/i.test(existing.name)));
+    const isEmergency = Boolean(existing && ((existing as any).is_emergency || /emergency/i.test(existing.name)));
     if (isStash) {
       const stashCount = goals.filter(g => (g as any).is_stash || /stash/i.test(g.name)).length;
-      if (!options?.allowSystemDuplicate && stashCount <= 1) {
-        console.warn('[deleteGoal] Blocked deletion of permanent system goal:', existing?.name);
-        toast.error('Savings Stash is a permanent core pot and cannot be deleted');
+      if (stashCount <= 1) {
+        if (!options?.allowSystemDuplicate) {
+          toast.error('Savings Stash is a permanent core pot and cannot be deleted');
+        }
+        console.warn('[deleteGoal] Blocked deletion of last permanent Savings Stash:', existing?.name);
         return false;
       }
-      if (stashCount <= 1) {
-        console.warn('[deleteGoal] Refused to delete the last remaining Savings Stash:', existing?.name);
+    }
+    if (isEmergency) {
+      const emCount = goals.filter(g => (g as any).is_emergency || /emergency/i.test(g.name)).length;
+      if (emCount <= 1) {
+        if (!options?.allowSystemDuplicate) {
+          toast.error('Emergency Reserve is a permanent core pot and cannot be deleted');
+        }
+        console.warn('[deleteGoal] Blocked deletion of last permanent Emergency Reserve:', existing?.name);
         return false;
       }
     }

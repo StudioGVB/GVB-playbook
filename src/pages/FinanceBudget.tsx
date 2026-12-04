@@ -147,12 +147,27 @@ export default function FinanceBudget() {
   const allDataReady =
     ((!finance.loading && !assumptionsLoading && !fixedExpensesLoading && !boostsLoading && !weekTypesLoading && !tripsLoading) || loadingTimedOut) &&
     hasTransactionsLoaded;
+  // Background DB mutations (auto-settler) MUST NEVER run on the 1.5s loadingTimedOut fallback while transactions/goals are still empty
+  const trulyReadyForMutations =
+    !finance.loading &&
+    finance.hasLoadedOnce &&
+    !assumptionsLoading &&
+    !fixedExpensesLoading &&
+    !boostsLoading &&
+    !weekTypesLoading &&
+    !tripsLoading;
+
+  const toGoalNative = (baseAmount: number, goalCurrency?: string | null) => {
+    const oneInBase = finance.convertToBase(1, goalCurrency || baseCurrency) || 1;
+    return Math.round((baseAmount / oneInBase) * 100) / 100;
+  };
 
   const handleAddBoost = async (goalId: string, amount: number, note?: string) => {
     const goal = finance.goals.find(g => g.id === goalId);
     if (goal) {
       const currentAssigned = goal.assigned_amount || 0;
-      const newAssigned = Math.max(0, currentAssigned - amount);
+      const nativeDelta = toGoalNative(amount, goal.currency);
+      const newAssigned = Math.max(0, Math.round((currentAssigned - nativeDelta) * 100) / 100);
       await finance.updateGoal(goalId, { assigned_amount: newAssigned } as any);
     }
     await addBoost(goalId, amount, note);
@@ -164,7 +179,10 @@ export default function FinanceBudget() {
       const goal = finance.goals.find(g => g.id === boost.goal_id);
       if (goal) {
         const currentAssigned = goal.assigned_amount || 0;
-        await finance.updateGoal(goal.id, { assigned_amount: Math.max(0, currentAssigned + boost.amount) } as any);
+        const nativeDelta = toGoalNative(boost.amount, goal.currency);
+        await finance.updateGoal(goal.id, {
+          assigned_amount: Math.max(0, Math.round((currentAssigned + nativeDelta) * 100) / 100),
+        } as any);
       }
     }
     await removeBoost(boostId);
@@ -204,7 +222,8 @@ export default function FinanceBudget() {
         const existing = finance.goals.find(g => g.id === existingGoalId);
         if (!existing) return;
         targetGoalName = existing.name;
-        const newTarget = Math.round(((existing.target_amount || 0) + totalAmount) * 100) / 100;
+        const nativeAdd = toGoalNative(totalAmount, existing.currency);
+        const newTarget = Math.round(((existing.target_amount || 0) + nativeAdd) * 100) / 100;
         await finance.updateGoal(existing.id, {
           target_amount: newTarget,
           deadline: existing.deadline || nextMonthDeadline,
@@ -234,7 +253,8 @@ export default function FinanceBudget() {
       const existing = finance.goals.find(g => g.id === existingGoalId);
       if (!existing) return;
       targetGoalName = existing.name;
-      const newAssigned = Math.round(((existing.assigned_amount || 0) + totalAmount) * 100) / 100;
+      const nativeAdd = toGoalNative(totalAmount, existing.currency);
+      const newAssigned = Math.round(((existing.assigned_amount || 0) + nativeAdd) * 100) / 100;
       const newTarget = Math.max(existing.target_amount || 0, newAssigned);
       await finance.updateGoal(existing.id, {
         assigned_amount: newAssigned,
@@ -309,11 +329,15 @@ export default function FinanceBudget() {
   // Savings Stash: find existing goal named "Savings Stash" or marked with is_stash
   const stashGoal = useMemo(() => {
     const stashes = finance.goals.filter(g => (g as any).is_stash === true || g.name.toLowerCase().includes('stash'));
-    return stashes.find(g => (g.assigned_amount || 0) > 0)
+    const hasMeta = (g: any) =>
+      typeof g.description === 'string' &&
+      (g.description.includes('last_settled_week') || g.description.includes('closed_weeks'));
+    return stashes.find(hasMeta)
+      || stashes.find(g => (g.assigned_amount || 0) > 0)
       || stashes.find(g => g.currency === baseCurrency)
       || stashes[0];
   }, [finance.goals, baseCurrency]);
-  const stashBalance = stashGoal?.assigned_amount || 0;
+  const stashBalance = stashGoal ? finance.convertToBase(stashGoal.assigned_amount || 0, stashGoal.currency) : 0;
 
   const referenceDateForEngine = useMemo(() => {
     return isCurrentWeek ? today : weekStart;
@@ -359,7 +383,7 @@ export default function FinanceBudget() {
   const settleRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!snapshot || !allDataReady || !assumptions) return;
+    if (!snapshot || !trulyReadyForMutations || !assumptions) return;
     const todayWeekStart = startOfWeek(today, { weekStartsOn: 1 });
     const thisWeekKey = format(todayWeekStart, 'yyyy-MM-dd');
     const prevWeekStart = startOfWeek(subDays(todayWeekStart, 1), { weekStartsOn: 1 });
@@ -561,11 +585,16 @@ export default function FinanceBudget() {
         }
       }
 
-      // Apply pot changes
+      // Apply pot changes (convert GBP base delta to each pot's native currency)
       for (const [goalId, delta] of Object.entries(potDeltas)) {
         if (Math.abs(delta) < 0.01) continue;
         const g = finance.goals.find(x => x.id === goalId);
-        if (g) await finance.updateGoal(goalId, { assigned_amount: Math.max(0, (g.assigned_amount || 0) + delta) } as any);
+        if (g) {
+          const nativeDelta = toGoalNative(delta, g.currency);
+          await finance.updateGoal(goalId, {
+            assigned_amount: Math.max(0, Math.round(((g.assigned_amount || 0) + nativeDelta) * 100) / 100),
+          } as any);
+        }
       }
 
       // Calculate post-settle Stash balance
@@ -643,7 +672,7 @@ export default function FinanceBudget() {
 
     doSettle();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [snapshot, allDataReady, today, stashGoal?.id, stashGoal?.description]);
+  }, [snapshot, trulyReadyForMutations, today, stashGoal?.id, stashGoal?.description]);
 
   // Fixed expenses normalized to weekly
   const fixedWeeklyItems = useMemo(() => {

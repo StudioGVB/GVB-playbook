@@ -381,7 +381,31 @@ export default function FinancePoolsPage() {
       // 2. Emergency Fund (Fixed Pot - receives 10% of Gamma Salary)
       const emergencyGoals = finance.goals.filter(g => (g as any).is_emergency === true || g.name.toLowerCase().includes('emergency'));
       let primaryEmergencyGoal = emergencyGoals[0] || null;
-      if (!primaryEmergencyGoal) {
+      if (emergencyGoals.length > 1) {
+        const emDups = emergencyGoals.slice(1);
+        const emBaseAmounts = emergencyGoals.map(g => finance.convertToBase(g.assigned_amount || 0, g.currency));
+        const posEm = emBaseAmounts.filter(a => a > 0.01);
+        const minEm = posEm.length > 0 ? Math.min(...posEm) : 0;
+        const maxEm = emBaseAmounts.length > 0 ? Math.max(...emBaseAmounts) : 0;
+        const isEmLoopInflated = minEm > 0.01 && maxEm >= minEm * 1.9;
+        const targetEmBase = isEmLoopInflated
+          ? minEm
+          : emBaseAmounts.reduce((s, a) => s + a, 0);
+
+        let allEmDeleted = true;
+        for (const dup of emDups) {
+          const ok = await finance.deleteGoal(dup.id, { allowSystemDuplicate: true });
+          if (!ok) allEmDeleted = false;
+        }
+        if (allEmDeleted && primaryEmergencyGoal) {
+          const oneEmInBase = finance.convertToBase(1, primaryEmergencyGoal.currency) || 1;
+          await finance.updateGoal(primaryEmergencyGoal.id, {
+            assigned_amount: Math.round((targetEmBase / oneEmInBase) * 100) / 100,
+            percent_allocation: 10,
+          } as any);
+          toast.success(`Consolidated ${emergencyGoals.length} Emergency Reserve rows into 1 pool`);
+        }
+      } else if (!primaryEmergencyGoal) {
         await finance.addGoal({
           name: 'Emergency Fund',
           description: 'Permanent safety reserve & 10% Gamma savings cushion',
@@ -400,16 +424,21 @@ export default function FinancePoolsPage() {
       }
 
       // 3. Migrate and remove any separate general "Savings" / "Core Savings" system pot into Emergency Fund
+      // Delete old Core Savings rows FIRST (and verify deletion) before adding to Emergency Fund
       const savingsGoals = finance.goals.filter(isSystemSavingsGoal);
       if (savingsGoals.length > 0 && primaryEmergencyGoal) {
-        const savingsAssignedToRollOver = savingsGoals.reduce((sum, s) => sum + (s.assigned_amount || 0), 0);
-        if (savingsAssignedToRollOver > 0) {
-          await finance.updateGoal(primaryEmergencyGoal.id, {
-            assigned_amount: (primaryEmergencyGoal.assigned_amount || 0) + savingsAssignedToRollOver,
-          } as any);
-        }
+        let rolledBase = 0;
         for (const s of savingsGoals) {
-          await finance.deleteGoal(s.id);
+          const amtBase = finance.convertToBase(s.assigned_amount || 0, s.currency);
+          const ok = await finance.deleteGoal(s.id);
+          if (ok) rolledBase += amtBase;
+        }
+        if (rolledBase > 0.01) {
+          const oneEmInBase = finance.convertToBase(1, primaryEmergencyGoal.currency) || 1;
+          const addNative = Math.round((rolledBase / oneEmInBase) * 100) / 100;
+          await finance.updateGoal(primaryEmergencyGoal.id, {
+            assigned_amount: Math.round(((primaryEmergencyGoal.assigned_amount || 0) + addNative) * 100) / 100,
+          } as any);
         }
       }
     };
@@ -1150,17 +1179,34 @@ export default function FinancePoolsPage() {
     );
   }, [paycheckTx, emergencyFloor, currentEmergencyFunded, finance.goals, effectiveFixedMonthly, essentialVariable, finance.convertToBase, finance.transactions, targetMonthDate]);
 
+  const allocatingPaycheckRef = useRef<string | null>(null);
   const handleExecutePaycheckAllocation = async () => {
     if (!paycheckTx || !waterfallBreakdown || paycheckAllocated) return;
+    if (allocatingPaycheckRef.current === paycheckTx.id || isPaycheckProcessed(paycheckTx)) return;
+    allocatingPaycheckRef.current = paycheckTx.id;
     try {
-      // 1. Top up emergency fund if needed
+      // 1. Lock & persist paycheck_allocated FIRST (both locally and in Supabase) before mutating any pot balances
+      // so a flaky connection, reload, or second tab can NEVER double-allocate the same paycheck.
+      savePaycheckAllocationMeta(paycheckTx.id, waterfallBreakdown);
+      markPaycheckProcessed(paycheckTx.id);
+      setPaycheckAllocated(true);
+      await finance.updateTransaction(paycheckTx.id, {
+        raw: {
+          ...((paycheckTx.raw as any) || {}),
+          paycheck_allocated: true,
+          allocated_at: Date.now(),
+          paycheck_allocation_breakdown: waterfallBreakdown,
+        }
+      });
+
+      // 2. Top up emergency fund if needed
       if (waterfallBreakdown.emergencyTopUp > 0) {
         const emergencyGoal = finance.goals.find(g => (g as any).is_emergency === true || g.name.toLowerCase().includes('emergency'));
         if (emergencyGoal) {
-          const oneInBase = finance.convertToBase(1, emergencyGoal.currency);
-          const nativeTopUp = oneInBase === 0 ? waterfallBreakdown.emergencyTopUp : waterfallBreakdown.emergencyTopUp / oneInBase;
+          const oneInBase = finance.convertToBase(1, emergencyGoal.currency) || 1;
+          const nativeTopUp = Math.round((waterfallBreakdown.emergencyTopUp / oneInBase) * 100) / 100;
           await finance.updateGoal(emergencyGoal.id, {
-            assigned_amount: (emergencyGoal.assigned_amount || 0) + nativeTopUp,
+            assigned_amount: Math.round(((emergencyGoal.assigned_amount || 0) + nativeTopUp) * 100) / 100,
           } as any);
         } else {
           await finance.addGoal({
@@ -1175,37 +1221,26 @@ export default function FinancePoolsPage() {
         }
       }
 
-      // 2. Fund goal pools with monthly targets
+      // 3. Fund goal pools with monthly targets
       for (const item of waterfallBreakdown.goalAllocations) {
         if (item.allocatedAmount <= 0) continue;
         const g = finance.goals.find(x => x.id === item.goalId);
         if (g) {
-          const oneInBase = finance.convertToBase(1, g.currency);
-          const nativeAdd = oneInBase === 0 ? item.allocatedAmount : item.allocatedAmount / oneInBase;
+          const oneInBase = finance.convertToBase(1, g.currency) || 1;
+          const nativeAdd = Math.round((item.allocatedAmount / oneInBase) * 100) / 100;
           await finance.updateGoal(g.id, {
-            assigned_amount: (g.assigned_amount || 0) + nativeAdd,
+            assigned_amount: Math.round(((g.assigned_amount || 0) + nativeAdd) * 100) / 100,
           } as any);
         }
       }
 
-      // 3. Save allocation metadata (for revert & permanent Living Pot display) & mark processed
-      savePaycheckAllocationMeta(paycheckTx.id, waterfallBreakdown);
-      markPaycheckProcessed(paycheckTx.id);
-      await finance.updateTransaction(paycheckTx.id, {
-        raw: {
-          ...((paycheckTx.raw as any) || {}),
-          paycheck_allocated: true,
-          allocated_at: Date.now(),
-          paycheck_allocation_breakdown: waterfallBreakdown,
-        }
-      });
-      setPaycheckAllocated(true);
       setRevertSecondsLeft(120);
-
       toast.success(`Allocated ${fmt(paycheckTx.amount)} paycheck for ${detectedPaycheck?.targetMonthName || 'pools'}! 🚀 (Revert available for 2 mins)`);
     } catch (err) {
       console.error('Failed to allocate paycheck:', err);
       toast.error('Failed to allocate paycheck to pools');
+    } finally {
+      allocatingPaycheckRef.current = null;
     }
   };
 
@@ -1213,12 +1248,12 @@ export default function FinancePoolsPage() {
   // (with 2-minute revert window still available on the Paycheck banner)
   const autoAllocatedPaycheckRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!allDataReady || !paycheckTx || !waterfallBreakdown || paycheckAllocated) return;
+    if (!allDataReady || finance.loading || !finance.hasLoadedOnce || !paycheckTx || !waterfallBreakdown || paycheckAllocated) return;
     if (isPaycheckProcessed(paycheckTx)) return;
     if (autoAllocatedPaycheckRef.current === paycheckTx.id) return;
     autoAllocatedPaycheckRef.current = paycheckTx.id;
     handleExecutePaycheckAllocation();
-  }, [allDataReady, paycheckTx, waterfallBreakdown, paycheckAllocated]);
+  }, [allDataReady, finance.loading, finance.hasLoadedOnce, paycheckTx, waterfallBreakdown, paycheckAllocated]);
 
   // Automatic Month-End Living Pot Retirement Sweep:
   // When a calendar month finishes (e.g. November ends and it is now December 1st+),

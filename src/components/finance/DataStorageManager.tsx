@@ -205,11 +205,27 @@ export default function DataStorageManager({
       for (let i = 0; i < bloatedTxs.length; i += CHUNK_SIZE) {
         const chunk = bloatedTxs.slice(i, i + CHUNK_SIZE);
         const updates = chunk.map(t => {
-          // Preserve critical lightweight fields (e.g. paycheck flag or message) while stripping heavy API nested dumps
-          const raw = t.raw as any;
-          const slimRaw = (raw?.paycheck_allocated || raw?.message)
-            ? { paycheck_allocated: raw.paycheck_allocated || undefined, message: raw.message || undefined }
-            : null;
+          // Preserve ALL critical lightweight app metadata while stripping heavy bank API dumps
+          const raw = (t.raw as any) || {};
+          const preserved: Record<string, any> = {};
+          const KEEP_KEYS = [
+            'budget_month',
+            'payback_meta',
+            'split_meta',
+            'trip_excluded',
+            'paycheck_allocated',
+            'allocated_at',
+            'paycheck_allocation_breakdown',
+            'detailsType',
+            'tags',
+            'message',
+          ];
+          for (const key of KEEP_KEYS) {
+            if (raw[key] !== undefined && raw[key] !== null) {
+              preserved[key] = raw[key];
+            }
+          }
+          const slimRaw = Object.keys(preserved).length > 0 ? preserved : null;
 
           return supabase
             .from('finance_transactions')
