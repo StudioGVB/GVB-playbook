@@ -1368,7 +1368,13 @@ export default function FinancePoolsPage() {
 
       // 1. If linked to a trip with unsettled expenses, lock them permanently to this pot before archiving
       if (linkedTrip && tripInfo && tripInfo.unsettledSpentBase > 0.01) {
-        const stats = computeTripPoolStats(linkedTrip, goal, finance.transactions, trips, finance.convertToBase);
+        const stats = computeTripPoolStats({
+          trip: linkedTrip,
+          goal,
+          transactions: finance.transactions,
+          allTrips: trips,
+          convertToBase: finance.convertToBase,
+        });
         if (stats.unsettledTransactions.length > 0) {
           const ids = stats.unsettledTransactions.map(t => t.id);
           const { error: txErr } = await supabase
@@ -1406,13 +1412,14 @@ export default function FinancePoolsPage() {
       }
 
       // 3. Archive the pool (preserves goal_id, all linked expenses, and trip link)
-      await finance.archiveGoal(goal.id, true, { zeroAssigned: true });
+      const archivedOk = await finance.archiveGoal(goal.id, true, { zeroAssigned: true });
+      if (!archivedOk) return;
       toast.success(`Archived "${goal.name}" — history & linked expenses preserved!${sweptMsg}`);
       setRemoveModalGoal(null);
       setArchivedSectionOpen(true);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to archive pool:', err);
-      toast.error('Failed to archive pool');
+      toast.error(`Failed to archive pool${err?.message ? `: ${err.message}` : ''}`);
     } finally {
       setRemovePoolBusy(false);
     }

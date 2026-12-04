@@ -1374,12 +1374,12 @@ export function useFinanceDataState() {
     id: string,
     archived: boolean,
     options?: { zeroAssigned?: boolean }
-  ) => {
+  ): Promise<boolean> => {
     const existing = goals.find(g => g.id === id);
-    if (!existing) return;
+    if (!existing) return false;
     if (archived && ((existing as any).is_stash || /stash/i.test(existing.name))) {
       toast.error('Savings Stash is a permanent core pot and cannot be archived');
-      return;
+      return false;
     }
     const nextDescription = buildGoalDescriptionWithArchive(
       existing.description,
@@ -1396,12 +1396,13 @@ export function useFinanceDataState() {
     if (error) {
       console.error('[archiveGoal] Error:', error);
       toast.error(`Failed to ${archived ? 'archive' : 'restore'} pool: ${error.message}`);
-      return;
+      return false;
     }
     if (archived && options?.zeroAssigned) {
       localStorage.setItem(`gvb_pool_manual_zero_${id}`, 'true');
     }
     await fetchAll();
+    return true;
   };
 
   const saveGoalPlan = async (plan: Omit<FinanceGoalPlan, 'id' | 'created_at'>) => {

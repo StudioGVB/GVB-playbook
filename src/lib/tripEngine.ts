@@ -623,7 +623,7 @@ export function computePoolAndTripSpendInRange(params: {
         if (linkedGoal) {
           const stats = computeTripPoolStats({
             trip,
-            linkedGoal,
+            goal: linkedGoal,
             transactions: cleanedTxs,
             allTrips: trips,
             convertToBase,

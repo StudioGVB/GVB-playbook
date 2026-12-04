@@ -106,7 +106,7 @@ const AGE_BENCHMARKS = [
 
 export default function FinanceIncome() {
   const finance = useFinanceData();
-  const { transactions, categories, settings, updateTransaction, addCategory } = finance;
+  const { transactions, categories, settings, updateTransaction, addCategory, refetch } = finance;
   const { reimbursementsOn } = useFixedExpenses();
   const baseCurrency = settings?.base_currency || 'GBP';
 
