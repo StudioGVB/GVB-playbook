@@ -315,18 +315,46 @@ export default function FinancePoolsPage() {
       // 1. Savings Stash (Fixed Pot)
       const stashes = finance.goals.filter(isSystemStashGoal);
       if (stashes.length > 1) {
-        const primary = stashes[0];
-        const duplicates = stashes.slice(1);
-        const extraAssigned = duplicates.reduce((sum, d) => sum + (d.assigned_amount || 0), 0);
-        await finance.updateGoal(primary.id, {
-          name: 'Savings Stash',
-          assigned_amount: (primary.assigned_amount || 0) + extraAssigned,
-          is_stash: true,
-        } as any);
+        // Prefer the stash that holds auto-settler JSON metadata (closed_weeks / last_settled_week)
+        const hasSettlerMeta = (g: any) =>
+          typeof g.description === 'string' &&
+          (g.description.includes('last_settled_week') || g.description.includes('closed_weeks'));
+        const primary = stashes.find(hasSettlerMeta) || stashes[0];
+        const duplicates = stashes.filter(s => s.id !== primary.id);
+        const bestMetaDesc =
+          stashes.find(hasSettlerMeta)?.description || primary.description;
+
+        // Detect previous failed-delete reload loop:
+        // Previously, deleteGoal() silently blocked deleting duplicate Stashes while updateGoal() kept adding
+        // dup.assigned_amount onto primary on every page load (e.g. £441 + 5 × £704 = £3,961 alongside £704).
+        const amounts = stashes.map(s => Number(s.assigned_amount) || 0);
+        const positiveAmounts = amounts.filter(a => a > 0.01);
+        const minPositive = positiveAmounts.length > 0 ? Math.min(...positiveAmounts) : 0;
+        const maxAmt = amounts.length > 0 ? Math.max(...amounts) : 0;
+        const isLoopInflated = minPositive > 0.01 && maxAmt >= minPositive * 1.9;
+        const repairedAssigned = isLoopInflated
+          ? Math.round(minPositive * 100) / 100
+          : Math.round(amounts.reduce((sum, a) => sum + a, 0) * 100) / 100;
+
+        // Delete duplicate rows FIRST and verify deletion before touching primary (makes infinite addition impossible)
+        let allDeleted = true;
         for (const dup of duplicates) {
-          await finance.deleteGoal(dup.id);
+          const ok = await finance.deleteGoal(dup.id, { allowSystemDuplicate: true });
+          if (!ok) allDeleted = false;
         }
-        toast.success(`Consolidated ${stashes.length} Savings Stashes into 1 pool`);
+        if (allDeleted) {
+          await finance.updateGoal(primary.id, {
+            name: 'Savings Stash',
+            assigned_amount: repairedAssigned,
+            is_stash: true,
+            ...(bestMetaDesc ? { description: bestMetaDesc } : {}),
+          } as any);
+          toast.success(
+            isLoopInflated
+              ? `Fixed duplicate Savings Stash & restored true balance (${fmt(repairedAssigned)})`
+              : `Consolidated ${stashes.length} Savings Stashes into 1 pool`
+          );
+        }
       } else if (stashes.length === 1) {
         const s = stashes[0];
         if (!(s as any).is_stash || s.name !== 'Savings Stash') {
@@ -1827,14 +1855,23 @@ export default function FinancePoolsPage() {
             <span key={i} className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: seg.color }} />
               {seg.label}: <span className="text-slate-900 font-bold">{fmt(seg.amount)}</span>
-              {seg.label === 'Emergency' && totalCash < emergencyFloor && (
-                <span className="text-rose-600 font-bold text-[11px] ml-0.5">
-                  ({fmt(emergencyFloor - Math.min(totalCash, emergencyFloor))} short)
-                </span>
-              )}
             </span>
           ))}
         </div>
+        {(() => {
+          const segmentsSum = segments.reduce((s, seg) => s + seg.amount, 0);
+          const overAllocated = segmentsSum - totalCash;
+          if (overAllocated > 0.05) {
+            return (
+              <div className="mt-3 pt-2.5 border-t border-amber-200/80 flex items-center justify-between gap-2 text-xs text-amber-800 bg-amber-50/70 rounded-xl px-3 py-2">
+                <span className="font-semibold">
+                  Allocated pools ({fmt(segmentsSum)}) exceed bank balance by <strong>{fmt(overAllocated)}</strong>
+                </span>
+              </div>
+            );
+          }
+          return null;
+        })()}
       </div>
 
       {/* Pools Grid */}

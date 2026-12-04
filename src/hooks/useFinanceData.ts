@@ -1306,6 +1306,15 @@ export function useFinanceDataState() {
 
   const addGoal = async (goal: { name: string; description?: string | null; target_amount: number; currency: string; start_date?: string | null; deadline?: string; priority?: number; safety_mode?: string; assigned_amount?: number; color?: string }) => {
     if (!user) return null;
+    // Prevent duplicate permanent Savings Stash rows from ever being created
+    const wantsStash = (goal as any).is_stash === true || /stash/i.test(goal.name || '');
+    if (wantsStash) {
+      const existingStash = goals.find(g => (g as any).is_stash === true || /stash/i.test(g.name || ''));
+      if (existingStash) {
+        console.warn('[addGoal] Blocked duplicate Savings Stash creation; returning existing stash:', existingStash.id);
+        return existingStash;
+      }
+    }
     const { data, error } = await supabase.from('finance_goals').insert({ user_id: user.id, ...goal }).select().single();
     if (error) { toast.error('Failed to create goal'); return null; }
     toast.success('Goal created');
@@ -1313,16 +1322,25 @@ export function useFinanceDataState() {
     return data;
   };
 
-  const deleteGoal = async (id: string) => {
+  const deleteGoal = async (id: string, options?: { allowSystemDuplicate?: boolean }): Promise<boolean> => {
     const existing = goals.find(g => g.id === id);
-    if (existing && ((existing as any).is_stash || /stash/i.test(existing.name))) {
-      console.warn('[deleteGoal] Blocked deletion of permanent system goal:', existing.name);
-      toast.error('Savings Stash is a permanent core pot and cannot be deleted');
-      return;
+    const isStash = Boolean(existing && ((existing as any).is_stash || /stash/i.test(existing.name)));
+    if (isStash) {
+      const stashCount = goals.filter(g => (g as any).is_stash || /stash/i.test(g.name)).length;
+      if (!options?.allowSystemDuplicate && stashCount <= 1) {
+        console.warn('[deleteGoal] Blocked deletion of permanent system goal:', existing?.name);
+        toast.error('Savings Stash is a permanent core pot and cannot be deleted');
+        return false;
+      }
+      if (stashCount <= 1) {
+        console.warn('[deleteGoal] Refused to delete the last remaining Savings Stash:', existing?.name);
+        return false;
+      }
     }
     const { error } = await supabase.from('finance_goals').delete().eq('id', id);
-    if (error) { toast.error('Delete failed'); return; }
-    fetchAll();
+    if (error) { toast.error('Delete failed'); return false; }
+    await fetchAll();
+    return true;
   };
 
   const updateGoal = async (id: string, updates: Partial<FinanceGoal>) => {
