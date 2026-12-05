@@ -498,6 +498,19 @@ export function computePoolAndTripSpendInRange(params: {
   const rangeEnd = endOfDay(endDate);
   const goalById = new Map(goals.map(g => [g.id, g]));
 
+  // Any trip spend that spilled over into Weekly/Monthly spending after the Trip Fund ran out
+  // must NOT also be counted as "pool-funded (excluded from weekly cap)" — avoids double-counting.
+  const tripExcessMap =
+    trips.length > 0 && goals.length > 0
+      ? computeTripOverspendByTxId({
+          transactions: cleanedTxs,
+          trips,
+          goals,
+          convertToBase,
+          alreadyDeduplicated: true,
+        })
+      : new Map<string, TripExcessTxInfo>();
+
   const entries: PoolFundedTxEntry[] = [];
   const byDayKey = new Map<string, PoolFundedDayBucket>();
   const byPoolMap = new Map<string, PoolFundedSummaryItem>();
@@ -522,6 +535,12 @@ export function computePoolAndTripSpendInRange(params: {
     let entry: PoolFundedTxEntry | null = null;
 
     if (matchedTrip) {
+      const excessInfo = tripExcessMap.get(tx.id);
+      const poolCoveredAmount = excessInfo ? excessInfo.coveredByTripPot : tripTxNetBase(tx);
+      if (Math.abs(poolCoveredAmount) <= 0.005) {
+        // 100% of this transaction spilled over into Weekly Spending Allowance
+        continue;
+      }
       const linkedGoal = matchedTrip.goal_id ? goalById.get(matchedTrip.goal_id) || null : null;
       entry = {
         tx,
@@ -531,7 +550,7 @@ export function computePoolAndTripSpendInRange(params: {
         tripId: matchedTrip.id,
         goalId: matchedTrip.goal_id || null,
         color: linkedGoal?.color || '#0ea5e9',
-        amountBase: tripTxNetBase(tx),
+        amountBase: poolCoveredAmount,
         dateKey,
       };
     } else if (txGoalId) {
@@ -785,31 +804,34 @@ export function computeTripPacingAdvice(params: {
   const dailyEven = Math.max(0, stats.dailyBudgetEven);
   const dailyToday = Math.max(0, stats.dailyBudgetForToday);
   const remainingNow = stats.poolRemaining;
-  const remainingPerDayNow = remainingNow > 0 ? remainingNow / daysRemaining : 0;
+  const spentToday = Math.max(0, stats.spentToday);
 
-  // 1. Trip Fund exhausted -> excess tapping into weekly allowance
-  if (remainingNow <= 0) {
+  // 1. Trip Fund exhausted (at or below £0) -> excess taps into weekly allowance
+  if (remainingNow <= 0.005) {
     const overAmt = Math.max(0, stats.overspentAmount);
+    const overHeadline = overAmt > 0.01
+      ? `Trip Fund empty — ${fmt(overAmt)} over`
+      : `Trip Fund empty — next spend taps weekly backup`;
     if (weeklyBackupRemaining > 0.01) {
       const backupPerDay = weeklyBackupRemaining / daysRemaining;
       return {
         tone: 'danger',
         badge: 'Backup Active',
-        headline: `Trip Fund empty — ${fmt(overAmt)} over`,
-        message: `Extra spend is now drawing from this week's allowance (${fmt(weeklyBackupRemaining)} left${daysRemaining > 1 ? `, ~${fmt(backupPerDay)}/day for ${daysRemaining}d` : ''}). Slow down if you want to sweep the rest to Stash.`,
+        headline: overHeadline,
+        message: `${overAmt > 0.01 ? 'Extra spend is now drawing' : 'Any further trip spend will draw'} from this week's allowance (${fmt(weeklyBackupRemaining)} left${daysRemaining > 1 ? `, ~${fmt(backupPerDay)}/day for ${daysRemaining}d` : ''}). Slow down if you want to sweep the rest to Stash.`,
       };
     }
     return {
       tone: 'danger',
       badge: 'Over Budget',
       headline: `Trip Fund & weekly backup used up`,
-      message: `You're ${fmt(overAmt)} past your trip fund and have used this week's allowance — slow down now, as extra spend will pull from Savings Stash.`,
+      message: `${overAmt > 0.01 ? `You're ${fmt(overAmt)} past your trip fund` : `You've used your full trip fund`} and this week's allowance — slow down now, as extra spend will pull from Savings Stash.`,
     };
   }
 
   // 2. Final day of the trip with money left
   if (daysLeftAfterToday === 0) {
-    if (remainingNow >= Math.max(25, dailyEven * 1.25)) {
+    if (dailyEven > 0 && remainingNow >= Math.max(25, dailyEven * 1.25)) {
       return {
         tone: 'celebrate',
         badge: 'Final Day Splurge',
@@ -825,6 +847,29 @@ export function computeTripPacingAdvice(params: {
     };
   }
 
+  // Guard: if pre-trip bookings consumed groundBudget (dailyEven === 0) yet poolRemaining > 0 (e.g. refund)
+  if (dailyEven <= 0.01) {
+    const perDay = remainingNow / daysRemaining;
+    return {
+      tone: 'neutral',
+      badge: 'Trip Balance',
+      headline: `${fmt(remainingNow)} left · ${fmt(perDay)}/day`,
+      message: `You have ${fmt(remainingNow)} remaining across your ${daysRemaining} remaining days.`,
+    };
+  }
+
+  // True remaining daily pace WITHOUT double-dividing today:
+  // - If she already spent today's full share (spentToday >= dailyToday), remainingNow is strictly for daysLeftAfterToday.
+  // - Otherwise, today is still in progress, so her adaptive daily allowance is dailyToday = (remainingNow + spentToday) / daysRemaining.
+  const todayShareUsed = spentToday >= dailyToday - 0.01;
+  const effectiveDailyLeft = todayShareUsed
+    ? remainingNow / daysLeftAfterToday
+    : dailyToday;
+  const effectiveDaysCount = todayShareUsed ? daysLeftAfterToday : daysRemaining;
+  const daysPhrase = todayShareUsed
+    ? `${effectiveDaysCount} day${effectiveDaysCount === 1 ? '' : 's'} after today`
+    : `${effectiveDaysCount} day${effectiveDaysCount === 1 ? '' : 's'} left`;
+
   // Compare against schedule:
   // - aheadAmount: how much over the even end-of-today schedule she is (positive = spending fast)
   // - bankedSurplus: how much extra she banked before today started (avoids false "Go crazy!" on Day 1 morning)
@@ -832,52 +877,52 @@ export function computeTripPacingAdvice(params: {
   const aheadAmount = Math.round((stats.onTripSpent - idealEndOfToday) * 100) / 100;
 
   const expectedAtStartOfToday = (daysRemaining / Math.max(1, stats.totalDays)) * Math.max(0, stats.groundBudget);
-  const startOfTodayPool = remainingNow + Math.max(0, stats.spentToday);
+  const startOfTodayPool = remainingNow + spentToday;
   const bankedSurplus = Math.round((startOfTodayPool - expectedAtStartOfToday) * 100) / 100;
-  const paceRatio = dailyEven > 0 ? remainingPerDayNow / dailyEven : 1;
+  const paceRatio = effectiveDailyLeft / dailyEven;
 
   // 3. Spending significantly ahead of schedule -> Slow down!
-  if (aheadAmount > Math.max(15, dailyEven * 0.6) || (dailyEven > 0 && paceRatio < 0.72)) {
+  if (aheadAmount > Math.max(15, dailyEven * 0.6) || paceRatio < 0.72) {
     const aheadText = aheadAmount > 1 ? `${fmt(aheadAmount)} ahead of schedule` : `burning fast`;
     return {
       tone: 'warn',
       badge: 'Slow Down',
       headline: `Slow down — you're ${aheadText}`,
-      message: `You're averaging ${fmt(stats.dailyBurnRate)}/day vs your ${fmt(dailyEven)}/day target. Aim for ${fmt(remainingPerDayNow)}/day across your remaining ${daysRemaining} days to hit your trip goal.`,
+      message: `You're averaging ${fmt(stats.dailyBurnRate)}/day vs your ${fmt(dailyEven)}/day target. Aim for ${fmt(effectiveDailyLeft)}/day across your ${daysPhrase} to hit your trip goal.`,
     };
   }
 
   // 4. Moderately ahead of pace -> Ease off slightly
-  if (aheadAmount > Math.max(8, dailyEven * 0.2) || (dailyEven > 0 && paceRatio < 0.88)) {
+  if (aheadAmount > Math.max(8, dailyEven * 0.2) || paceRatio < 0.88) {
     return {
       tone: 'caution',
       badge: 'Ease Off',
       headline: `Slightly ahead — ${fmt(Math.max(0, aheadAmount))} over pace`,
-      message: `You have ${fmt(remainingNow)} left for ${daysRemaining} days. Keep it around ${fmt(remainingPerDayNow)}/day (down from ${fmt(dailyEven)}/day) to finish right on target.`,
+      message: `You have ${fmt(remainingNow)} left. Keep it around ${fmt(effectiveDailyLeft)}/day (down from ${fmt(dailyEven)}/day) across your ${daysPhrase} to finish on target.`,
     };
   }
 
   // 5. Big surplus banked (from Day 2 onwards) -> Go crazy!
   if (
     stats.dayIndex >= 2 &&
-    (bankedSurplus >= Math.max(25, dailyEven * 0.45) || (dailyEven > 0 && dailyToday / dailyEven >= 1.25)) &&
-    remainingPerDayNow >= dailyEven * 1.15
+    (bankedSurplus >= Math.max(25, dailyEven * 0.45) || paceRatio >= 1.25) &&
+    paceRatio >= 1.15
   ) {
     return {
       tone: 'celebrate',
       badge: 'Go Crazy!',
       headline: `Go crazy — you're ${fmt(Math.max(0, bankedSurplus))} under schedule!`,
-      message: `You've got ${fmt(remainingNow)} left for just ${daysRemaining} days — that's ${fmt(remainingPerDayNow)}/day (up from your ${fmt(dailyEven)}/day target). Treat yourself!`,
+      message: `You've got ${fmt(remainingNow)} left — that's ${fmt(effectiveDailyLeft)}/day across your ${daysPhrase} (up from your ${fmt(dailyEven)}/day target). Treat yourself!`,
     };
   }
 
   // 6. Comfortably under schedule (from Day 2 onwards)
-  if (stats.dayIndex >= 2 && bankedSurplus >= Math.max(10, dailyEven * 0.15) && remainingPerDayNow >= dailyEven * 1.05) {
+  if (stats.dayIndex >= 2 && bankedSurplus >= Math.max(10, dailyEven * 0.15) && paceRatio >= 1.05) {
     return {
       tone: 'good',
       badge: 'Ahead of Goal',
       headline: `Plenty of room — ${fmt(bankedSurplus)} saved vs plan`,
-      message: `You're pacing nicely with ${fmt(remainingNow)} left for ${daysRemaining} days (~${fmt(remainingPerDayNow)}/day). Room for an extra treat or nice dinner!`,
+      message: `You're pacing nicely with ${fmt(remainingNow)} left (~${fmt(effectiveDailyLeft)}/day across your ${daysPhrase}). Room for an extra treat or nice dinner!`,
     };
   }
 
@@ -885,8 +930,8 @@ export function computeTripPacingAdvice(params: {
   return {
     tone: 'neutral',
     badge: 'On Track',
-    headline: `Right on pace · ${fmt(remainingPerDayNow)}/day left`,
-    message: `You have ${fmt(remainingNow)} left across ${daysRemaining} day${daysRemaining === 1 ? '' : 's'} — right in line with your ${fmt(dailyEven)}/day plan.`,
+    headline: `Right on pace · ${fmt(effectiveDailyLeft)}/day`,
+    message: `You have ${fmt(remainingNow)} left across your ${daysPhrase} — right in line with your ${fmt(dailyEven)}/day plan.`,
   };
 }
 

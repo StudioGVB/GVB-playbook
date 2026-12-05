@@ -46,6 +46,7 @@ import { useFixedExpenses } from '@/hooks/useFixedExpenses';
 import { useWeeklyBoosts } from '@/hooks/useWeeklyBoosts';
 import { useWeekTypes } from '@/hooks/useWeekTypes';
 import { formatCurrency } from '@/lib/financeUtils';
+import { deduplicateTransactions } from '@/lib/deduplication';
 import { computePolicySnapshot, computeWeekVariableSpend } from '@/lib/policyEngine';
 import { computeTripPoolStats, computeTripPacingAdvice, parseLocalDateOnly } from '@/lib/tripEngine';
 import { TripCategoryBreakdown } from '@/components/finance/TripCategoryBreakdown';
@@ -91,16 +92,21 @@ export function TravelHome({
     return /winter|snow|ski|alps|iceland|lapland|chamonix|zermatt/i.test(text);
   }, [trip]);
 
+  const dedupedTransactions = useMemo(
+    () => deduplicateTransactions(transactions).cleaned,
+    [transactions],
+  );
+
   const stats = useMemo(
     () =>
       computeTripPoolStats({
         trip,
         goal,
-        transactions,
+        transactions: dedupedTransactions,
         allTrips: trips,
         convertToBase: finance.convertToBase,
       }),
-    [trip, goal, transactions, trips, finance.convertToBase],
+    [trip, goal, dedupedTransactions, trips, finance.convertToBase],
   );
 
   // Live Weekly Spending Allowance (stays on standby while away; backs up trip excess if Trip Fund runs out)
@@ -112,7 +118,7 @@ export function TravelHome({
       const snap = computePolicySnapshot(
         assumptions,
         finance.accounts,
-        transactions,
+        dedupedTransactions,
         categories.length > 0 ? categories : finance.categories,
         finance.goals,
         finance.convertToBase,
@@ -124,7 +130,7 @@ export function TravelHome({
         now,
       );
       const weekSpend = computeWeekVariableSpend(
-        transactions,
+        dedupedTransactions,
         categories.length > 0 ? categories : finance.categories,
         weekStart,
         trips,
@@ -147,7 +153,7 @@ export function TravelHome({
   }, [
     assumptions,
     finance.accounts,
-    transactions,
+    dedupedTransactions,
     categories,
     finance.categories,
     finance.goals,
@@ -248,8 +254,10 @@ export function TravelHome({
     return stats.dailyBreakdown.slice(startIdx, startIdx + 7);
   }, [stats.dailyBreakdown, showAllDays]);
 
-  const isTodayOver = Boolean(goal) && stats.todayLeft < 0;
-  const isPoolOver = Boolean(goal) && stats.poolRemaining < 0;
+  const isTodayOver = Boolean(goal) && stats.todayLeft < -0.005;
+  const isPoolOver = Boolean(goal) && stats.poolRemaining < -0.005;
+  const isPoolDepleted = Boolean(goal && stats.totalFundedBudget > 0 && stats.poolRemaining <= 0.005);
+  const isHeroWarning = isTodayOver || isPoolDepleted;
   const canTopUp = Boolean(goal && stashGoal && stashBalanceBase > 0);
   const projectedDiff = goal ? stats.projectedTotalEnd - stats.totalFundedBudget : 0;
 
@@ -340,7 +348,7 @@ export function TravelHome({
       {/* ═══ HERO CARD: TODAY'S BUDGET + QUICK ACTIONS ═══ */}
       <div
         className={`relative overflow-hidden rounded-3xl p-4 sm:p-6 text-white shadow-md ${
-          isTodayOver
+          isHeroWarning
             ? 'bg-gradient-to-br from-amber-500 via-orange-500 to-amber-600'
             : 'bg-gradient-to-br from-sky-500 via-sky-600 to-blue-600'
         }`}
@@ -358,7 +366,12 @@ export function TravelHome({
           {/* Top Eyebrow Row */}
           <div className="flex items-center justify-between gap-2 mb-2">
             <span className="text-[10px] sm:text-xs font-bold uppercase tracking-widest text-white/85 flex items-center gap-1.5">
-              <Sun className="w-3.5 h-3.5" /> Today's Holiday Budget
+              <Sun className="w-3.5 h-3.5" />{' '}
+              {isPoolDepleted
+                ? weeklyAllowanceInfo && weeklyAllowanceInfo.remaining > 0
+                  ? 'Weekly Backup Active'
+                  : 'Trip Fund Empty'
+                : "Today's Holiday Budget"}
             </span>
             {goal && (
               <span className="rounded-full bg-white/15 backdrop-blur-xs px-2.5 py-0.5 text-[10px] font-bold text-white/95 truncate max-w-[160px]">
@@ -372,18 +385,22 @@ export function TravelHome({
             <>
               <div className="flex items-baseline gap-2 flex-wrap">
                 <span className="text-4xl sm:text-5xl font-black tabular-nums tracking-tight leading-none">
-                  {isPoolOver && weeklyAllowanceInfo && weeklyAllowanceInfo.remaining > 0
+                  {isPoolDepleted && weeklyAllowanceInfo && weeklyAllowanceInfo.remaining > 0
                     ? fmt(weeklyAllowanceInfo.remaining)
-                    : isTodayOver
-                      ? `−${fmt(Math.abs(stats.todayLeft))}`
-                      : fmt(stats.todayLeft)}
+                    : isPoolOver
+                      ? `−${fmt(stats.overspentAmount)}`
+                      : isTodayOver
+                        ? `−${fmt(Math.abs(stats.todayLeft))}`
+                        : fmt(stats.todayLeft)}
                 </span>
                 <span className="text-xs sm:text-sm font-semibold text-white/85">
-                  {isPoolOver && weeklyAllowanceInfo && weeklyAllowanceInfo.remaining > 0
+                  {isPoolDepleted && weeklyAllowanceInfo && weeklyAllowanceInfo.remaining > 0
                     ? 'weekly backup left'
-                    : isTodayOver
-                      ? 'over today’s pace'
-                      : 'left for today'}
+                    : isPoolOver
+                      ? 'over trip fund'
+                      : isTodayOver
+                        ? 'over today’s pace'
+                        : 'left for today'}
                 </span>
               </div>
 
@@ -397,7 +414,7 @@ export function TravelHome({
                         100,
                         Math.max(
                           0,
-                          isPoolOver && weeklyAllowanceInfo
+                          isPoolDepleted && weeklyAllowanceInfo
                             ? weeklyAllowanceInfo.pctUsed
                             : stats.todayPctUsed,
                         ),
@@ -407,9 +424,19 @@ export function TravelHome({
                 </div>
                 <div className="flex items-center justify-between text-[11px] sm:text-xs text-white/85 font-medium tabular-nums gap-2">
                   <span>
-                    {isPoolOver && weeklyAllowanceInfo && weeklyAllowanceInfo.remaining > 0 ? (
+                    {isPoolDepleted && weeklyAllowanceInfo && weeklyAllowanceInfo.remaining > 0 ? (
+                      stats.overspentAmount > 0.01 ? (
+                        <>
+                          Trip Fund empty · <strong className="text-white">{fmt(stats.overspentAmount)}</strong> excess tapping weekly allowance
+                        </>
+                      ) : (
+                        <>
+                          Trip Fund at £0 · next trip spend taps weekly allowance
+                        </>
+                      )
+                    ) : isPoolOver ? (
                       <>
-                        Trip Fund empty · <strong className="text-white">{fmt(stats.overspentAmount)}</strong> excess tapping weekly allowance
+                        Trip Fund & weekly backup exhausted · Stash covers excess
                       </>
                     ) : (
                       <>
@@ -418,7 +445,7 @@ export function TravelHome({
                     )}
                   </span>
                   <span className="shrink-0">
-                    {isPoolOver ? `−${fmt(stats.overspentAmount)} pool` : `${fmt(stats.poolRemaining)} left`}
+                    {isPoolOver ? `−${fmt(stats.overspentAmount)} pool` : `${fmt(stats.poolRemainingClamped)} left`}
                   </span>
                 </div>
               </div>
@@ -447,7 +474,7 @@ export function TravelHome({
                 <Button
                   size="sm"
                   className={`w-full h-10 rounded-xl font-bold text-xs sm:text-sm gap-1.5 shadow-xs ${
-                    isTodayOver
+                    isHeroWarning
                       ? 'bg-white text-orange-600 hover:bg-orange-50'
                       : 'bg-white text-sky-700 hover:bg-sky-50'
                   }`}
@@ -675,22 +702,26 @@ export function TravelHome({
 
       {/* ═══ WEEKLY SPENDING ALLOWANCE (STANDBY / BACKUP) ═══ */}
       {weeklyAllowanceInfo && weeklyAllowanceInfo.totalBudget > 0 && (() => {
-        const isBackupActive = isPoolOver || weeklyAllowanceInfo.tripExcessSpent > 0;
-        const isBackupExhausted = weeklyAllowanceInfo.remaining < 0;
+        const isBackupActive = isPoolDepleted || weeklyAllowanceInfo.tripExcessSpent > 0;
+        const isBackupExhausted = weeklyAllowanceInfo.remaining < -0.005;
         return (
           <div
             className={`rounded-2xl border p-3.5 sm:p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-              isBackupActive
-                ? 'border-amber-300/90 bg-amber-50/75 dark:bg-amber-950/30'
-                : 'border-slate-200/90 bg-slate-50/70 dark:bg-card'
+              isBackupExhausted
+                ? 'border-rose-300/90 bg-rose-50/80 dark:bg-rose-950/30'
+                : isBackupActive
+                  ? 'border-amber-300/90 bg-amber-50/75 dark:bg-amber-950/30'
+                  : 'border-slate-200/90 bg-slate-50/70 dark:bg-card'
             }`}
           >
             <div className="flex items-start sm:items-center gap-3 min-w-0">
               <div
                 className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                  isBackupActive
-                    ? 'bg-amber-500/15 text-amber-700'
-                    : 'bg-slate-200/70 text-slate-600'
+                  isBackupExhausted
+                    ? 'bg-rose-500/15 text-rose-700'
+                    : isBackupActive
+                      ? 'bg-amber-500/15 text-amber-700'
+                      : 'bg-slate-200/70 text-slate-600'
                 }`}
               >
                 <Wallet className="w-4 h-4" />
@@ -703,24 +734,30 @@ export function TravelHome({
                       : fmt(weeklyAllowanceInfo.remaining)}
                   </span>
                   <span className="text-xs font-semibold text-slate-500 truncate">
-                    {isBackupActive
-                      ? `left of ${fmt(weeklyAllowanceInfo.totalBudget)} weekly allowance`
-                      : `weekly allowance${weeklyAllowanceInfo.totalSpent > 0 ? ` (${fmt(weeklyAllowanceInfo.totalSpent)} used)` : ''}`}
+                    {isBackupExhausted
+                      ? `your ${fmt(weeklyAllowanceInfo.totalBudget)} weekly allowance`
+                      : isBackupActive
+                        ? `left of ${fmt(weeklyAllowanceInfo.totalBudget)} weekly allowance`
+                        : `weekly allowance${weeklyAllowanceInfo.totalSpent > 0 ? ` (${fmt(weeklyAllowanceInfo.totalSpent)} used)` : ''}`}
                   </span>
                   <span
                     className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0 ${
-                      isBackupActive
-                        ? 'bg-amber-500 text-white'
-                        : 'bg-slate-200/80 text-slate-600'
+                      isBackupExhausted
+                        ? 'bg-rose-600 text-white'
+                        : isBackupActive
+                          ? 'bg-amber-500 text-white'
+                          : 'bg-slate-200/80 text-slate-600'
                     }`}
                   >
-                    {isBackupActive ? 'Backup Active' : 'On Standby'}
+                    {isBackupExhausted ? 'Over Limit' : isBackupActive ? 'Backup Active' : 'On Standby'}
                   </span>
                 </div>
                 <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 leading-snug">
-                  {isBackupActive
-                    ? `Trip Fund empty — ${weeklyAllowanceInfo.tripExcessSpent > 0 ? `${fmt(weeklyAllowanceInfo.tripExcessSpent)} excess this week is` : 'extra trip spend is'} drawing from here. Anything left sweeps to Savings Stash Sunday night.`
-                    : `Not used day-to-day while away · Sweeps to Savings Stash Sunday night if untouched (backs you up if Trip Fund runs out).`}
+                  {isBackupExhausted
+                    ? `Trip Fund & weekly backup used up (${fmt(weeklyAllowanceInfo.totalSpent)} spent this week) — Savings Stash will cover the overage at week's end.`
+                    : isBackupActive
+                      ? `Trip Fund empty — ${weeklyAllowanceInfo.tripExcessSpent > 0 ? `${fmt(weeklyAllowanceInfo.tripExcessSpent)} excess this week is drawing` : 'any extra trip spend will draw'} from here. Anything left sweeps to Savings Stash Sunday night.`
+                      : `Not used day-to-day while away · Sweeps to Savings Stash Sunday night if untouched (backs you up if Trip Fund runs out).`}
                 </p>
               </div>
             </div>

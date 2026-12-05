@@ -1147,7 +1147,7 @@ export default function FinanceBudget() {
         const poolTotal = weekTripStats?.totalFundedBudget ?? snapshot.travelPoolAmount;
         const poolSpent = weekTripStats?.totalSpent ?? snapshot.travelPoolSpent;
         const poolRemaining = weekTripStats?.poolRemainingClamped ?? snapshot.travelPoolRemaining;
-        const isPoolExhausted = (poolTotal > 0 && poolRemaining <= 0 && poolSpent > poolTotal) || tripExcessSpentThisWeek > 0;
+        const isPoolExhausted = (poolTotal > 0 && poolRemaining <= 0.005) || tripExcessSpentThisWeek > 0;
 
         return (
           <Card className={cn(
@@ -1170,7 +1170,11 @@ export default function FinanceBudget() {
                   </p>
                   <p className="text-xs text-muted-foreground">
                     {isPoolExhausted
-                      ? `Trip Fund empty (${fmt(poolSpent)} of ${fmt(poolTotal)} used). ${tripExcessSpentThisWeek > 0 ? `${fmt(tripExcessSpentThisWeek)} excess this week is` : 'Extra trip spend is'} tapping into your weekly spending allowance.`
+                      ? `Trip Fund empty (${fmt(poolSpent)} of ${fmt(poolTotal)} used). ${
+                          tripExcessSpentThisWeek > 0
+                            ? `${fmt(tripExcessSpentThisWeek)} excess this week is tapping into your weekly spending allowance.`
+                            : 'Any further trip spend will tap into your weekly spending allowance.'
+                        }`
                       : `Trip Fund: ${fmt(poolRemaining)} of ${fmt(poolTotal)} left (${fmt(poolSpent)} spent). Your full weekly allowance stays live as backup — anything unspent sweeps to Stash when the week ends.`}
                   </p>
                 </div>
