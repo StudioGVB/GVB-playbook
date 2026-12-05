@@ -1044,7 +1044,7 @@ export default function FinanceBudget() {
           {!isCurrentWeek && (
             <Button
               variant="outline"
-              size="xs"
+              size="sm"
               onClick={() => setSelectedDate(new Date())}
               className="text-[9px] h-6 px-2 rounded-lg border-pink-200/60 bg-pink-50/50 text-[#FF2EB8] hover:bg-[#FF2EB8] hover:text-white hover:border-transparent transition-all font-semibold shrink-0"
             >

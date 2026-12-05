@@ -1196,6 +1196,28 @@ export function useFinanceDataState() {
 
   const updateTransaction = async (id: string, updates: Partial<FinanceTransaction>) => {
     const finalUpdates: any = { ...updates };
+    // Strip client-side enriched fields that do not exist as Postgres columns on finance_transactions
+    const CLIENT_ONLY_TX_KEYS = [
+      'base_amount',
+      'original_amount',
+      'original_base_amount',
+      'fixed_covered_amount',
+      'fixed_overage_amount',
+      'extra_fixed_bill_amount',
+      'fixed_expense_name',
+      'fixed_bill_budget_amount',
+      'is_multi_week_fixed_bill',
+      'is_payback_pair',
+      'is_payback_neutral',
+      'is_paired_payback_expense',
+      'is_paired_payback_income',
+      'has_payback_excess_income',
+      'payback_covered_base',
+      'payback_used_base',
+    ];
+    for (const key of CLIENT_ONLY_TX_KEYS) {
+      delete finalUpdates[key];
+    }
     if (updates.category_id) {
       const cat = categories.find(c => c.id === updates.category_id);
       if (cat?.type === 'income') {
@@ -1244,19 +1266,21 @@ export function useFinanceDataState() {
     description: string;
     posted_at: string;
     currency?: string;
+    merchant?: string | null;
     trip_id?: string | null;
     category_id?: string | null;
+    goal_id?: string | null;
     is_fixed?: boolean;
     fixed_expense_id?: string | null;
     raw?: any;
   }) => {
     if (!user) return null;
     
-    // Auto-detect fixed bill matching (e.g. Rent, Spotify, Gym) if not explicitly set
-    let isFixed = tx.is_fixed || false;
+    // Auto-detect fixed bill matching (e.g. Rent, Spotify, Gym) ONLY if is_fixed was not explicitly specified
+    let isFixed = tx.is_fixed ?? false;
     let fixedExpenseId = tx.fixed_expense_id || null;
 
-    if (!isFixed && !fixedExpenseId && tx.description) {
+    if (tx.is_fixed === undefined && !fixedExpenseId && tx.description) {
       const descLower = tx.description.toLowerCase();
       const { data: feRows } = await supabase
         .from('finance_fixed_expenses' as any)

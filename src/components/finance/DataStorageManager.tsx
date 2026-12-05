@@ -212,6 +212,7 @@ export default function DataStorageManager({
             'budget_month',
             'payback_meta',
             'split_meta',
+            'exclude_from_trip',
             'trip_excluded',
             'paycheck_allocated',
             'allocated_at',

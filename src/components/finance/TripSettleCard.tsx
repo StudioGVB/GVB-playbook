@@ -121,8 +121,10 @@ export function TripSettleCard({ trip, goal, stats, baseCurrency }: TripSettleCa
   const handleArchivePool = async () => {
     setSettling(true);
     try {
-      await finance.archiveGoal(goal.id, true, { zeroAssigned: true });
-      toast.success(`Archived "${goal.name}" — all trip expenses and history remain linked!`);
+      const ok = await finance.archiveGoal(goal.id, true, { zeroAssigned: true });
+      if (ok) {
+        toast.success(`Archived "${goal.name}" — all trip expenses and history remain linked!`);
+      }
     } finally {
       setSettling(false);
     }

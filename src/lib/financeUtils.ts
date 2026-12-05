@@ -744,11 +744,17 @@ export function generateGoalPlan(
   };
 }
 
-export function formatCurrency(amount: number, currency: string = 'GBP'): string {
+export function formatCurrency(
+  amount: number,
+  currency: string = 'GBP',
+  options?: { minimumFractionDigits?: number; maximumFractionDigits?: number }
+): string {
   const symbols: Record<string, string> = { GBP: '£', EUR: '€', AUD: 'A$', USD: 'US$', NZD: 'NZ$' };
   const symbol = symbols[currency] || `${currency} `;
   const sign = amount < 0 ? '-' : '';
-  return `${sign}${symbol}${Math.abs(amount).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const minFD = options?.minimumFractionDigits ?? 2;
+  const maxFD = options?.maximumFractionDigits ?? Math.max(2, minFD);
+  return `${sign}${symbol}${Math.abs(amount).toLocaleString('en-GB', { minimumFractionDigits: minFD, maximumFractionDigits: maxFD })}`;
 }
 
 // ---- Cashflow helpers ----

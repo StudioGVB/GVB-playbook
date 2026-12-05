@@ -417,22 +417,8 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
         const newGoal = goals.find(g => g.id === goalId);
         if (newGoal) {
           const deductNative = toGoalNative(txAmountBase, newGoal.currency);
-          const priorGoalTxs = finance.transactions.filter(
-            t => t.id !== txId && (t as any).goal_id === goalId && t.amount < 0
-          );
-          const priorSpentBase = priorGoalTxs.reduce((s, t) => s + Math.abs(baseAmt(t)), 0);
-          const priorSpentNative = toGoalNative(priorSpentBase, newGoal.currency);
           const currentAssigned = newGoal.assigned_amount || 0;
-          const targetNative = newGoal.target_amount || 0;
-
-          // If the pool has a target (e.g. £150) but assigned_amount was left at 0 when spending from it,
-          // deduct from (target_amount - priorSpent) so the remaining balance is (150 - spent) instead of 0.
-          const effectiveBeforeThisTx =
-            currentAssigned <= 0 && targetNative > priorSpentNative
-              ? Math.max(0, targetNative - priorSpentNative)
-              : currentAssigned;
-
-          const nextAssigned = Math.max(0, Math.round((effectiveBeforeThisTx - deductNative) * 100) / 100);
+          const nextAssigned = Math.max(0, Math.round((currentAssigned - deductNative) * 100) / 100);
 
           await finance.updateGoal(goalId, {
             assigned_amount: nextAssigned,
@@ -628,42 +614,38 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
       const baseCur = finance.settings?.base_currency || 'GBP';
       const txCur = parentTx.currency || baseCur;
 
-      const deductGoal = async (gId: string, amountAbs: number) => {
+      // Accumulate net balance deltas per goal first so refunding + deducting the same goal (or two parts on the same goal)
+      // never suffers from stale closure overwrites!
+      const goalDeltaNativeById = new Map<string, number>();
+      const addGoalDelta = (gId: string | null | undefined, signedTxAmt: number) => {
+        if (!gId) return;
         const goal = goals.find(g => g.id === gId);
         if (!goal) return;
-        const amtBase = finance.convertToBase(amountAbs, txCur);
+        const amtBase = finance.convertToBase(signedTxAmt, txCur);
         const oneInBase = finance.convertToBase(1, goal.currency || baseCur) || 1;
-        const deductNative = Math.round((amtBase / oneInBase) * 100) / 100;
-        const nextAssigned = Math.max(0, Math.round(((goal.assigned_amount || 0) - deductNative) * 100) / 100);
-        await finance.updateGoal(gId, { assigned_amount: nextAssigned } as any);
+        const deltaNative = amtBase / oneInBase;
+        goalDeltaNativeById.set(gId, (goalDeltaNativeById.get(gId) || 0) + deltaNative);
       };
 
-      // If parent previously had a goal, refund it before applying new splits
+      // Refund previous goal if parent already had one
       const oldGoalId = (parentTx as any).goal_id;
       if (oldGoalId) {
-        const oldGoal = goals.find(g => g.id === oldGoalId);
-        if (oldGoal) {
-          const amtBase = finance.convertToBase(Math.abs(parentTx.amount), txCur);
-          const oneInBase = finance.convertToBase(1, oldGoal.currency || baseCur) || 1;
-          const refundNative = Math.round((amtBase / oneInBase) * 100) / 100;
-          await finance.updateGoal(oldGoalId, {
-            assigned_amount: Math.round(((oldGoal.assigned_amount || 0) + refundNative) * 100) / 100,
-          } as any);
+        addGoalDelta(oldGoalId, Math.abs(parentTx.amount));
+      }
+
+      // Deduct each new split portion that targets a goal
+      for (const part of splits) {
+        if (part.goalId) {
+          addGoalDelta(part.goalId, -Math.abs(part.amount));
         }
       }
 
-      // Part 1: Updates the parent transaction
+      // Part 1: Update the parent transaction (no client-only base_amount column!)
       const part1 = splits[0];
       const part1Amount = isExpense ? -Math.abs(part1.amount) : Math.abs(part1.amount);
-      const part1BaseAmount = finance.convertToBase(part1Amount, txCur);
-
-      if (part1.goalId) {
-        await deductGoal(part1.goalId, part1.amount);
-      }
 
       await updateTransaction(parentTx.id, {
         amount: part1Amount,
-        base_amount: part1BaseAmount,
         category_id: part1.categoryId || parentTx.category_id,
         goal_id: part1.goalId || null,
         raw: {
@@ -677,23 +659,16 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
         },
       } as any);
 
-      // Remaining parts: add new child transactions
+      // Remaining parts: create child transactions via addManualTransaction
       for (let i = 1; i < splits.length; i++) {
         const part = splits[i];
         const partAmount = isExpense ? -Math.abs(part.amount) : Math.abs(part.amount);
-        const partBaseAmount = finance.convertToBase(partAmount, txCur);
-
-        if (part.goalId) {
-          await deductGoal(part.goalId, part.amount);
-        }
-
         const goalObj = part.goalId ? goals.find(g => g.id === part.goalId) : null;
         const partDesc = `${originalDescription} (${part.label || (goalObj ? goalObj.name : 'Weekly')})`;
 
-        await finance.addTransaction({
+        const createdChild = await addManualTransaction({
           account_id: parentTx.account_id,
           amount: partAmount,
-          base_amount: partBaseAmount,
           description: partDesc,
           posted_at: parentTx.posted_at,
           category_id: part.categoryId || parentTx.category_id,
@@ -701,8 +676,6 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
           currency: txCur,
           merchant: parentTx.merchant,
           is_fixed: false,
-          is_reimbursable: false,
-          is_transfer: false,
           raw: {
             ...(parentTx.raw || {}),
             split_meta: {
@@ -711,7 +684,19 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
               original_amount: originalAmount,
             },
           },
-        } as any);
+        });
+        if (!createdChild) {
+          throw new Error('Failed to create split child transaction');
+        }
+      }
+
+      // Apply accumulated net goal updates cleanly (one update per affected goal)
+      for (const [gId, deltaNative] of goalDeltaNativeById.entries()) {
+        if (Math.abs(deltaNative) < 0.005) continue;
+        const goal = goals.find(g => g.id === gId);
+        if (!goal) continue;
+        const nextAssigned = Math.max(0, Math.round(((goal.assigned_amount || 0) + deltaNative) * 100) / 100);
+        await finance.updateGoal(gId, { assigned_amount: nextAssigned } as any);
       }
 
       toast.success(`Successfully split into ${splits.length} portions!`);
@@ -720,7 +705,7 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
       console.error('Error splitting transaction:', err);
       toast.error('Failed to split transaction');
     }
-  }, [finance, goals, updateTransaction]);
+  }, [finance, goals, updateTransaction, addManualTransaction]);
 
   const handleUnsplit = useCallback(async (parentTx: any) => {
     if (!parentTx) return;
@@ -733,15 +718,16 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
     const txCur = actualParent.currency || baseCur;
 
     try {
-      const refundGoal = async (gId: string, amountAbs: number) => {
+      // Accumulate goal refunds per goalId so multiple portions on the same goal don't overwrite each other
+      const refundNativeByGoalId = new Map<string, number>();
+      const queueRefund = (gId: string | null | undefined, amountAbs: number, itemCur?: string | null) => {
+        if (!gId) return;
         const goal = goals.find(g => g.id === gId);
         if (!goal) return;
-        const amtBase = finance.convertToBase(amountAbs, txCur);
+        const amtBase = finance.convertToBase(amountAbs, itemCur || txCur);
         const oneInBase = finance.convertToBase(1, goal.currency || baseCur) || 1;
-        const refundNative = Math.round((amtBase / oneInBase) * 100) / 100;
-        await finance.updateGoal(gId, {
-          assigned_amount: Math.round(((goal.assigned_amount || 0) + refundNative) * 100) / 100,
-        } as any);
+        const refundNative = amtBase / oneInBase;
+        refundNativeByGoalId.set(gId, (refundNativeByGoalId.get(gId) || 0) + refundNative);
       };
 
       const children = finance.transactions.filter(
@@ -750,25 +736,32 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
 
       for (const child of children) {
         if ((child as any).goal_id) {
-          await refundGoal((child as any).goal_id, Math.abs(child.amount));
+          queueRefund((child as any).goal_id, Math.abs(child.amount), child.currency);
         }
         await deleteTransaction(child.id);
       }
 
       if ((actualParent as any).goal_id) {
-        await refundGoal((actualParent as any).goal_id, Math.abs(actualParent.amount));
+        queueRefund((actualParent as any).goal_id, Math.abs(actualParent.amount), actualParent.currency);
+      }
+
+      for (const [gId, refundNative] of refundNativeByGoalId.entries()) {
+        if (Math.abs(refundNative) < 0.005) continue;
+        const goal = goals.find(g => g.id === gId);
+        if (!goal) continue;
+        await finance.updateGoal(gId, {
+          assigned_amount: Math.round(((goal.assigned_amount || 0) + refundNative) * 100) / 100,
+        } as any);
       }
 
       const origAmount = (actualParent.raw as any)?.split_meta?.original_amount ?? actualParent.amount;
       const origDesc = (actualParent.raw as any)?.split_meta?.original_description ?? actualParent.description;
-      const origBaseAmount = finance.convertToBase(origAmount, txCur);
 
       const updatedRaw = { ...(actualParent.raw || {}) };
       delete updatedRaw.split_meta;
 
       await updateTransaction(actualParent.id, {
         amount: origAmount,
-        base_amount: origBaseAmount,
         description: origDesc,
         goal_id: null,
         raw: updatedRaw,
