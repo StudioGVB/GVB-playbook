@@ -523,6 +523,7 @@ export function calculateSpendingIncomeEstimates(
     color?: string;
     total: number;
     monthTotals: Record<string, number>;
+    monthlyTarget?: number;
   }> = {};
 
   const gammaCats = incomeCategories.filter(c => c.name.toLowerCase().includes('gamma'));
@@ -538,6 +539,7 @@ export function calculateSpendingIncomeEstimates(
           color: '#DB2777',
           total: 0,
           monthTotals: {},
+          monthlyTarget: primaryGammaCat?.monthly_target || undefined,
         };
       }
       continue;
@@ -547,6 +549,7 @@ export function calculateSpendingIncomeEstimates(
       color: cat.color || undefined,
       total: 0,
       monthTotals: {},
+      monthlyTarget: cat.monthly_target || undefined,
     };
   }
 

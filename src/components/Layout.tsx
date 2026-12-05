@@ -16,6 +16,7 @@ import { useFinanceTrips } from '@/hooks/useFinanceTrips';
 import { computePolicySnapshot } from '@/lib/policyEngine';
 import { getActiveTripOnDate } from '@/lib/tripEngine';
 import { checkAndTriggerDaily8pmNotification, checkAndTriggerDaily955pmNotification } from '@/lib/daily8pmNotification';
+import ErrorBoundary from '@/components/ErrorBoundary';
 
 const mainNavItems = [
   { to: '/', icon: Home, label: 'Home' },
@@ -61,11 +62,16 @@ export default function Layout() {
 
   const snapshot = useMemo(() => {
     if (!assumptions) return null;
-    return computePolicySnapshot(
-      assumptions, finance.accounts, finance.transactions,
-      finance.categories, finance.goals, finance.convertToBase,
-      fixedExpensesMonthly, totalBoostThisWeek, wtMap(), trips, fixedExpensesMonthlyAll,
-    );
+    try {
+      return computePolicySnapshot(
+        assumptions, finance.accounts, finance.transactions,
+        finance.categories, finance.goals, finance.convertToBase,
+        fixedExpensesMonthly, totalBoostThisWeek, wtMap(), trips, fixedExpensesMonthlyAll,
+      );
+    } catch (err) {
+      console.error('[Layout] computePolicySnapshot failed:', err);
+      return null;
+    }
   }, [assumptions, finance.accounts, finance.transactions, finance.categories, finance.goals, finance.convertToBase, fixedExpensesMonthly, fixedExpensesMonthlyAll, totalBoostThisWeek, wtMap, trips]);
 
   useEffect(() => {
@@ -391,7 +397,9 @@ export default function Layout() {
           (isFinanceRoute || isTravelRoute) ? "max-w-7xl" : "max-w-4xl",
           isMobile ? "px-3 py-3.5" : "px-6 py-8"
         )}>
-          <Outlet />
+          <ErrorBoundary key={location.pathname}>
+            <Outlet />
+          </ErrorBoundary>
         </div>
       </main>
 

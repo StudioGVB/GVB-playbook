@@ -62,22 +62,37 @@ export function useMeals() {
   const [loading, setLoading] = useState(true);
   const seedingRef = useRef(false);
 
+  const fetchFailedRef = useRef(false);
+
   const fetchAll = useCallback(async () => {
-    if (!user) return;
+    if (!user) {
+      setLoading(false);
+      return;
+    }
     const [ing, com] = await Promise.all([
       supabase.from('meal_ingredients' as any).select('*').order('name'),
       supabase.from('meal_combos' as any).select('*').order('created_at', { ascending: false }),
     ]);
-    if (ing.data) setIngredients(ing.data as any);
-    if (com.data) setCombos(com.data as any);
+    if (ing.error) {
+      console.error('Failed to fetch meal ingredients:', ing.error);
+      fetchFailedRef.current = true;
+    } else {
+      fetchFailedRef.current = false;
+      setIngredients((ing.data || []) as any);
+    }
+    if (com.error) {
+      console.error('Failed to fetch meal combos:', com.error);
+    } else if (com.data) {
+      setCombos(com.data as any);
+    }
     setLoading(false);
   }, [user]);
 
   useEffect(() => { fetchAll(); }, [fetchAll]);
 
-  // Seed on first-ever load
+  // Seed on first-ever load (never on a failed fetch)
   useEffect(() => {
-    if (!user || loading || seedingRef.current) return;
+    if (!user || loading || seedingRef.current || fetchFailedRef.current) return;
     if (ingredients.length > 0) return;
     seedingRef.current = true;
     (async () => {
@@ -103,20 +118,20 @@ export function useMeals() {
     const { error } = await supabase.from('meal_ingredients' as any).insert(row);
     if (error) { toast.error(error.message); return; }
     toast.success(`Added ${input.name}`);
-    fetchAll();
+    await fetchAll();
   };
 
   const updateIngredient = async (id: string, updates: Partial<MealIngredient>) => {
     const { error } = await supabase.from('meal_ingredients' as any).update(updates as any).eq('id', id);
     if (error) { toast.error(error.message); return; }
-    fetchAll();
+    await fetchAll();
   };
 
   const deleteIngredient = async (id: string) => {
     const { error } = await supabase.from('meal_ingredients' as any).delete().eq('id', id);
     if (error) { toast.error(error.message); return; }
     toast.success('Deleted');
-    fetchAll();
+    await fetchAll();
   };
 
   const saveCombo = async (input: { name: string; base_id: string | null; meat_id: string | null; side_id: string | null; side2_id?: string | null }) => {
@@ -124,13 +139,13 @@ export function useMeals() {
     const { error } = await supabase.from('meal_combos' as any).insert({ ...input, user_id: user.id });
     if (error) { toast.error(error.message); return; }
     toast.success(`Saved: ${input.name}`);
-    fetchAll();
+    await fetchAll();
   };
 
   const deleteCombo = async (id: string) => {
     const { error } = await supabase.from('meal_combos' as any).delete().eq('id', id);
     if (error) { toast.error(error.message); return; }
-    fetchAll();
+    await fetchAll();
   };
 
   return { ingredients, combos, loading, addIngredient, updateIngredient, deleteIngredient, saveCombo, deleteCombo, refetch: fetchAll };
@@ -138,6 +153,6 @@ export function useMeals() {
 
 export function costPerServing(i?: MealIngredient | null): number {
   if (!i) return 0;
-  const s = i.servings_per_pack || 1;
-  return i.pack_price / s;
+  const s = Math.max(0.1, Number(i.servings_per_pack) || 1);
+  return (Number(i.pack_price) || 0) / s;
 }

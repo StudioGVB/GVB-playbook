@@ -85,19 +85,23 @@ export function useFinanceTripsState() {
     await fetch();
   };
 
-  const deleteTrip = async (id: string) => {
+  const deleteTrip = async (id: string): Promise<boolean> => {
+    // Untag linked transactions first so FK constraints or orphaned is_travel_spend flags never break
+    const { error: untagErr } = await supabase
+      .from('finance_transactions')
+      .update({ trip_id: null, is_travel_spend: false } as any)
+      .eq('trip_id', id);
+    if (untagErr) {
+      console.error('Failed to untag trip transactions before delete:', untagErr);
+    }
     const { error } = await supabase
       .from('finance_trips' as any)
       .delete()
       .eq('id', id);
-    if (error) { toast.error('Failed to delete trip'); return; }
-    // Untag transactions
-    await supabase
-      .from('finance_transactions')
-      .update({ trip_id: null } as any)
-      .eq('trip_id', id);
+    if (error) { toast.error('Failed to delete trip'); return false; }
     toast.success('Trip deleted');
     await fetch();
+    return true;
   };
 
   return { trips, loading, createTrip, updateTrip, deleteTrip, refetch: fetch, DEFAULT_CHECKLIST };

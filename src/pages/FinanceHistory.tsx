@@ -96,6 +96,8 @@ export default function FinanceHistory() {
         finance.categories,
         ws,
         trips,
+        finance.goals,
+        finance.convertToBase,
       );
 
       const essentialSpent = spendSummary.essentialSpent;

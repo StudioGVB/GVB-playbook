@@ -3,6 +3,7 @@ import { FinanceAssumptions } from '@/hooks/useFinanceAssumptions';
 import { FixedExpense } from '@/hooks/useFixedExpenses';
 import { PolicySnapshot } from '@/lib/policyEngine';
 import { formatCurrency, baseAmt, parseUkDate } from '@/lib/financeUtils';
+import { isGoalArchived } from '@/lib/goalArchive';
 import { calcTakeHome } from '@/lib/ukTakeHome';
 import { subMonths, format, endOfMonth, differenceInDays } from 'date-fns';
 
@@ -177,8 +178,16 @@ export function generate3MonthReportData({ finance, assumptions, fixedExpenses, 
   const emergencyColorStatus = emergencyShortfall > 0.01 ? 'RED (Shortfall on Target Floor 🔴)' : 'GREEN (Fully Funded 🟢)';
 
   // Active Goals & Pools (Ordered by upcoming due date, with completed pools at bottom)
-  const nonEmergencyGoals = finance.goals.filter(g => !(g as any).is_emergency && !g.name.toLowerCase().includes('emergency'));
-  
+  const nonEmergencyGoals = finance.goals.filter(
+    g => !isGoalArchived(g) && !(g as any).is_emergency && !g.name.toLowerCase().includes('emergency')
+  );
+
+  const safeFormatDate = (raw?: string | null): string | null => {
+    if (!raw) return null;
+    const d = new Date(raw);
+    return isNaN(d.getTime()) ? null : format(d, 'MMM d, yyyy');
+  };
+
   const sortedPools = [...nonEmergencyGoals].sort((a, b) => {
     const aRemaining = Math.max(0, (a.target_amount || 0) - (a.assigned_amount || 0));
     const bRemaining = Math.max(0, (b.target_amount || 0) - (b.assigned_amount || 0));
@@ -203,13 +212,14 @@ export function generate3MonthReportData({ finance, assumptions, fixedExpenses, 
     const cleanDesc = rawDesc.startsWith('{')
       ? (isStash ? 'Cash surplus' : '')
       : (rawDesc || (isStash ? 'Cash surplus' : ''));
+    const rawTargetDate = g.deadline || (g as any).target_date || null;
     return {
       name: g.name,
       description: cleanDesc,
       currentSavedBalance: g.assigned_amount || 0,
       targetAmount: g.target_amount || 0,
-      targetDate: g.deadline ? format(new Date(g.deadline), 'MMM d, yyyy') : (g.target_date ? format(new Date(g.target_date), 'MMM d, yyyy') : 'No fixed date'),
-      startDate: g.start_date ? format(new Date(g.start_date), 'MMM d, yyyy') : null,
+      targetDate: safeFormatDate(rawTargetDate) || 'No fixed date',
+      startDate: safeFormatDate(g.start_date),
       currency: g.currency || baseCurrency,
       shortfall: remaining,
       fundingMode: isStash ? 'Week-end Surplus Sweep (£0/wk fixed)' : (g.deadline ? 'Target Deadline Pace' : 'Proportional Allocation'),

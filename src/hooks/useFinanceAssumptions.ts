@@ -178,10 +178,14 @@ export function useFinanceAssumptionsState() {
 
   useEffect(() => { fetch(); }, [fetch]);
 
-  const update = async (updates: Partial<Omit<FinanceAssumptions, 'id' | 'user_id' | 'created_at' | 'updated_at'>>, silent = false) => {
-    if (!user) return;
-    const existing = assumptions || {};
-    const updated = {
+  const update = async (updates: Partial<Omit<FinanceAssumptions, 'id' | 'user_id' | 'created_at' | 'updated_at'>>, silent = false): Promise<boolean> => {
+    if (!user) return false;
+    const existing: Record<string, any> = assumptions ? { ...assumptions } : {};
+    // Never send synthetic client-only fallback IDs to Postgres UUID primary key column
+    if (typeof existing.id === 'string' && (existing.id.startsWith('default-') || existing.id.startsWith('fallback-'))) {
+      delete existing.id;
+    }
+    const updated: Record<string, any> = {
       ...existing,
       ...updates,
       user_id: user.id,
@@ -193,9 +197,13 @@ export function useFinanceAssumptionsState() {
       .upsert(updated as any, { onConflict: 'user_id' })
       .select()
       .maybeSingle();
-    if (error) { toast.error('Failed to update assumptions: ' + error.message); return; }
+    if (error) {
+      toast.error('Failed to update assumptions: ' + error.message);
+      return false;
+    }
     if (data) setAssumptions(data as any);
     if (!silent) toast.success('Assumptions updated');
+    return true;
   };
 
   return { assumptions, loading, update, refetch: fetch };

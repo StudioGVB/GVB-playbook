@@ -555,6 +555,9 @@ export default function FinancePoolsPage() {
       finance.transactions,
       finance.categories,
       startOfWeek(new Date(), { weekStartsOn: 1 }),
+      trips,
+      finance.goals,
+      finance.convertToBase,
     );
     const thisWeekSpentTotal = (thisWeekSpent?.essentialSpent || 0) + (thisWeekSpent?.funSpent || 0);
     const dayOfWeek = new Date().getDay();
@@ -569,7 +572,7 @@ export default function FinancePoolsPage() {
       daysLeftThisWeek: daysLeft,
       fmt,
     });
-  }, [newAmount, newCurrency, newFundWeeks, newFundStartWhen, essentialVariable, weeklyFromRemainder, totalBoostThisWeek, finance.transactions, finance.categories, finance.convertToBase, wtMap, trips, fmt]);
+  }, [newAmount, newCurrency, newFundWeeks, newFundStartWhen, essentialVariable, weeklyFromRemainder, totalBoostThisWeek, finance.transactions, finance.categories, finance.goals, finance.convertToBase, wtMap, trips, fmt]);
 
   // Target month should ONLY advance to next month if next month's salary has landed, or if calendar month has actually turned
   const targetMonthDate = useMemo(() => {
@@ -615,7 +618,7 @@ export default function FinancePoolsPage() {
             goals: finance.goals,
             convertToBase: finance.convertToBase,
             fixedExpensesMonthly: effectiveFixedMonthly,
-            weekTypeMap: typeof wtMap === 'function' ? wtMap() : wtMap,
+            weekTypeMap: wtMap,
             trips,
           })
         : null;
@@ -1430,7 +1433,8 @@ export default function FinancePoolsPage() {
     setRemovePoolBusy(true);
     try {
       const name = removeModalGoal.name;
-      await finance.deleteGoal(removeModalGoal.id);
+      const deletedOk = await finance.deleteGoal(removeModalGoal.id);
+      if (!deletedOk) return;
       toast.success(`Permanently deleted "${name}"`);
       setRemoveModalGoal(null);
     } catch (err) {
@@ -1443,7 +1447,8 @@ export default function FinancePoolsPage() {
 
   const handleRestoreArchivedPool = async (goal: typeof finance.goals[0]) => {
     try {
-      await finance.archiveGoal(goal.id, false);
+      const restoredOk = await finance.archiveGoal(goal.id, false);
+      if (!restoredOk) return;
       toast.success(`Restored "${goal.name}" back to active pools`);
     } catch (err) {
       console.error('Failed to restore pool:', err);
@@ -1453,6 +1458,11 @@ export default function FinancePoolsPage() {
 
   const handleEditGoal = async () => {
     if (!editGoalId || !editName.trim() || !editTarget) return;
+    const parsedTarget = parseFloat(editTarget);
+    if (isNaN(parsedTarget) || parsedTarget < 0) {
+      toast.error('Please enter a valid target amount');
+      return;
+    }
     const existingGoal = finance.goals.find(g => g.id === editGoalId);
     const isProtected = isProtectedSystemGoal(existingGoal);
     const isStash = isSystemStashGoal(existingGoal);
@@ -1470,16 +1480,11 @@ export default function FinancePoolsPage() {
       isStash ? 'Cash surplus' : '',
     );
     const parsedAssigned = editAssigned.trim() !== '' ? Math.max(0, parseFloat(editAssigned) || 0) : (existingGoal?.assigned_amount || 0);
-    if (parsedAssigned === 0) {
-      localStorage.setItem(`gvb_pool_manual_zero_${editGoalId}`, 'true');
-    } else {
-      localStorage.removeItem(`gvb_pool_manual_zero_${editGoalId}`);
-    }
 
-    await finance.updateGoal(editGoalId, {
+    const updatedOk = await finance.updateGoal(editGoalId, {
       name: finalName,
       description: nextDescription,
-      target_amount: parseFloat(editTarget),
+      target_amount: parsedTarget,
       assigned_amount: parsedAssigned,
       currency: editCurrency,
       color: editColor,
@@ -1489,6 +1494,13 @@ export default function FinancePoolsPage() {
       deadline: editDeadline && editDeadline.trim() ? editDeadline.trim().split('T')[0] : null,
       refill_when_spent: editRefillWhenSpent,
     } as any);
+    if (!updatedOk) return;
+
+    if (parsedAssigned === 0) {
+      localStorage.setItem(`gvb_pool_manual_zero_${editGoalId}`, 'true');
+    } else {
+      localStorage.removeItem(`gvb_pool_manual_zero_${editGoalId}`);
+    }
     toast.success('Pool updated');
     setEditOpen(false);
     setEditGoalId(null);
@@ -1535,8 +1547,9 @@ export default function FinancePoolsPage() {
       deadline: isWeeklyFunded ? null : (newDeadline || null),
       refill_when_spent: newRefillWhenSpent,
     } as any);
+    if (!created) return;
 
-    if (isWeeklyFunded && created && (created as any).id) {
+    if (isWeeklyFunded && (created as any).id) {
       const targetGoalId = (created as any).id;
       const baseWeekStart = startOfWeek(new Date(), { weekStartsOn: 1 });
       const firstWeek = newFundStartWhen === 'next_week' ? addWeeks(baseWeekStart, 1) : baseWeekStart;
@@ -1559,11 +1572,16 @@ export default function FinancePoolsPage() {
           note: `${newName.trim()} (Wk ${i + 1}/${weeksCount})`,
         });
       }
-      await addBoostBatch(entries);
-      toast.success(
-        `Created "${newName.trim()}" and scheduled ${fmt(amtInBase / weeksCount)}/wk over ${weeksCount} week${weeksCount > 1 ? 's' : ''}! 🎉`,
-        { duration: 7000 }
-      );
+      const batchOk = await addBoostBatch(entries);
+      if (batchOk) {
+        toast.success(
+          `Created "${newName.trim()}" and scheduled ${fmt(amtInBase / weeksCount)}/wk over ${weeksCount} week${weeksCount > 1 ? 's' : ''}! 🎉`,
+          { duration: 7000 }
+        );
+      } else {
+        // Roll back upfront assigned_amount so a failed schedule doesn't leave phantom funded cash
+        await finance.updateGoal(targetGoalId, { assigned_amount: 0 } as any);
+      }
     }
 
     setNewName('');
@@ -1689,7 +1707,11 @@ export default function FinancePoolsPage() {
     }
     // Virtual destinations (like Fun Money) are derived — only source needs write.
 
-    await Promise.all(updates);
+    const results = await Promise.all(updates);
+    if (results.some(r => r === false || r === null)) {
+      toast.error('Some pool updates failed — please refresh and verify balances.');
+      return;
+    }
     toast.success(`Moved ${fmt(val)} from ${source?.label} → ${dest?.label}`);
     setMoveOpen(false);
     setMoveFrom('');

@@ -19,6 +19,7 @@ import {
   isTxExcludedFromTrip,
   isTxInAnyTripSpend,
   computeTripPoolStats,
+  computeTripOverspendByTxId,
   tripTxNetBase,
 } from './tripEngine';
 
@@ -722,7 +723,7 @@ export function computePolicySnapshot(
     boostAmount +
     (!isDrawdownMode ? weekAllowancePlan.weeklyExtraIncomeBoost : 0);
 
-  const spentThisWeek = computeWeeklyFunSpend(transactions, categories, weekStart, undefined, trips);
+  const spentThisWeek = computeWeeklyFunSpend(transactions, categories, weekStart, undefined, trips, goals, convertToBase);
 
   // ===== Travel mode (multi-trip union) =====
   const activeTrip = getActiveTripOn(now, trips);
@@ -753,17 +754,14 @@ export function computePolicySnapshot(
   const travelStartDate = parseLocalDateOnly(activeTrip?.start_date);
   const travelEndDate = parseLocalDateOnly(activeTrip?.end_date);
 
-  if (isTravelWeek && weekAllowancePlan.homeDaysCount === 0) {
-    // Full 7-day holiday week: no home essentials/fun budget, only fixed bills run
-    weeklyEssentialBudget = 0;
-    baseWeeklyFun = 0;
-    weeklyFunBudget = 0;
-  }
+  // NOTE: Weekly spending allowance is NEVER paused or zeroed on vacation days.
+  // Trip spending draws from the Trip Fund first; once exhausted, excess spills over into
+  // Weekly Spending Allowance. Whatever remains unspent at week's end sweeps into Savings Stash.
 
   // Last week performance & overspend deduction:
   // Evaluate last week's budget at lastWeekStart using the same 7-day daily sum
   const lastWeekStart = subWeeks(weekStart, 1);
-  const lastWeekSpendSummary = computeWeekVariableSpend(transactions, categories, lastWeekStart, trips);
+  const lastWeekSpendSummary = computeWeekVariableSpend(transactions, categories, lastWeekStart, trips, goals, convertToBase);
   const lastWeekFunSpent = lastWeekSpendSummary.funSpent;
   const lastWeekEssentialSpent = lastWeekSpendSummary.essentialSpent;
 
@@ -823,7 +821,7 @@ export function computePolicySnapshot(
     ? Math.max(0, rawCarryDebt)
     : Math.max(0, rawCarryDebt - currentStashAvailable);
   const carryForwardDebt = isViewingCurrentWeek ? unabsorbedDebt : 0;
-  const effectiveDebt = !isTravelWeek ? carryForwardDebt : 0;
+  const effectiveDebt = carryForwardDebt;
 
   // Deduct remaining unabsorbed overspend (only if stash was insufficient) from this week's fun budget
   weeklyFunBudget = Math.max(0, weeklyFunBudget - effectiveDebt);
@@ -832,7 +830,7 @@ export function computePolicySnapshot(
   const rollover = Math.max(0, (lastWeekEssentialBudget + lastWeekBaseFun) - (lastWeekEssentialSpent + lastWeekFunSpent));
 
   // Bidirectional overspend: each category's excess eats into the other
-  const essentialSpentThisWeek = computeWeeklyEssentialSpend(transactions, categories, weekStart, undefined, trips);
+  const essentialSpentThisWeek = computeWeeklyEssentialSpend(transactions, categories, weekStart, undefined, trips, goals, convertToBase);
   const essentialOverspend = Math.max(0, essentialSpentThisWeek - weeklyEssentialBudget);
   const funOverspend = Math.max(0, spentThisWeek - weeklyFunBudget);
 
@@ -1335,6 +1333,7 @@ export interface WeekVariableSpendSummary {
   essentialSpent: number;
   funSpent: number;
   totalSpent: number;
+  tripExcessSpent: number;
   daily: { essential: number; fun: number; total: number }[];
   byCategory: Map<string, number>;
   txns: FinanceTransaction[];
@@ -1349,6 +1348,8 @@ export function computeWeekVariableSpend(
   categories: FinanceCategory[],
   weekStartInput: Date,
   trips: FinanceTrip[] = [],
+  goals: FinanceGoal[] = [],
+  convertToBase?: (amount: number, currency: string) => number,
 ): WeekVariableSpendSummary {
   const ws = startOfWeek(weekStartInput, { weekStartsOn: 1 });
   const we = endOfWeek(ws, { weekStartsOn: 1 });
@@ -1359,12 +1360,25 @@ export function computeWeekVariableSpend(
 
   let essentialSpent = 0;
   let funSpent = 0;
+  let tripExcessSpent = 0;
   const daily = Array.from({ length: 7 }, () => ({ essential: 0, fun: 0, total: 0 }));
   const byCategory = new Map<string, number>();
   const matchedTxns: FinanceTransaction[] = [];
 
   // Filter out any settlement duplicates (Amazon, weekend-to-Monday clearing, same-day double records)
   const { cleaned: dedupedTxs } = deduplicateTransactions(txs);
+
+  // Compute exact per-transaction spillover for any trip that has exhausted its Trip Fund
+  const tripExcessMap =
+    trips.length > 0 && goals.length > 0
+      ? computeTripOverspendByTxId({
+          transactions: dedupedTxs,
+          trips,
+          goals,
+          convertToBase,
+          alreadyDeduplicated: true,
+        })
+      : new Map();
 
   const weekKey = format(ws, 'yyyy-MM-dd');
   const hasExplicitKiriTxInWeek = dedupedTxs.some(tx => {
@@ -1378,7 +1392,31 @@ export function computeWeekVariableSpend(
   for (const tx of dedupedTxs) {
     const d = parseUkDate(tx.posted_at);
     if (d < ws || d > we) continue;
-    if (isTxInAnyTripSpend(tx, trips)) continue;
+    if (isTxInAnyTripSpend(tx, trips)) {
+      // Trip spend draws from the Trip Fund first. Only once the Trip Fund runs out
+      // does the excess portion spill over into Weekly Spending Allowance.
+      const excess = tripExcessMap.get(tx.id);
+      if (excess && Math.abs(excess.excessAmount) > 0.004) {
+        const dayIdx = Math.min(6, Math.max(0, differenceInCalendarDays(d, ws)));
+        const catId = tx.category_id || '__uncategorised';
+        const amt = Math.abs(baseAmt(tx));
+        funSpent += excess.excessAmount;
+        tripExcessSpent += excess.excessAmount;
+        daily[dayIdx].fun = Math.max(0, daily[dayIdx].fun + excess.excessAmount);
+        daily[dayIdx].total = daily[dayIdx].essential + daily[dayIdx].fun;
+        byCategory.set(catId, Math.max(0, (byCategory.get(catId) || 0) + excess.excessAmount));
+        if (excess.excessAmount > 0) {
+          matchedTxns.push({
+            ...tx,
+            base_amount: -excess.excessAmount,
+            is_trip_excess: true,
+            trip_excess_name: excess.trip.name,
+            original_base_amount: amt,
+          } as any);
+        }
+      }
+      continue;
+    }
 
     const rawTxText = `${tx.description || ''} ${tx.merchant || ''} ${JSON.stringify((tx as any).raw || '')}`.toLowerCase().trim();
     const amt = Math.abs(baseAmt(tx));
@@ -1488,6 +1526,7 @@ export function computeWeekVariableSpend(
     essentialSpent,
     funSpent,
     totalSpent: essentialSpent + funSpent,
+    tripExcessSpent: Math.max(0, Math.round(tripExcessSpent * 100) / 100),
     daily,
     byCategory,
     txns: matchedTxns,
@@ -1500,8 +1539,10 @@ function computeWeeklyFunSpend(
   weekStart: Date,
   _weekEnd?: Date,
   trips: FinanceTrip[] = [],
+  goals: FinanceGoal[] = [],
+  convertToBase?: (amount: number, currency: string) => number,
 ): number {
-  return computeWeekVariableSpend(txs, categories, weekStart, trips).funSpent;
+  return computeWeekVariableSpend(txs, categories, weekStart, trips, goals, convertToBase).funSpent;
 }
 
 function computeWeeklyEssentialSpend(
@@ -1510,8 +1551,10 @@ function computeWeeklyEssentialSpend(
   weekStart: Date,
   _weekEnd?: Date,
   trips: FinanceTrip[] = [],
+  goals: FinanceGoal[] = [],
+  convertToBase?: (amount: number, currency: string) => number,
 ): number {
-  return computeWeekVariableSpend(txs, categories, weekStart, trips).essentialSpent;
+  return computeWeekVariableSpend(txs, categories, weekStart, trips, goals, convertToBase).essentialSpent;
 }
 
 /** Compute rolling average weekly spend over last N complete weeks (ALL non-transfer spend) */

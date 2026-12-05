@@ -289,7 +289,13 @@ export default function DataStorageManager({
 
       // Group candidates by month & category to store local archive summaries
       const monthlyArchive: Record<string, Record<string, { total: number; count: number }>> = {};
-      const storedSummaries = JSON.parse(localStorage.getItem('gvb_archived_monthly_summaries') || '{}');
+      let storedSummaries: Record<string, Record<string, { total: number; count: number }>> = {};
+      try {
+        const parsed = JSON.parse(localStorage.getItem('gvb_archived_monthly_summaries') || '{}');
+        if (parsed && typeof parsed === 'object') storedSummaries = parsed;
+      } catch {
+        storedSummaries = {};
+      }
 
       for (const tx of candidates) {
         const mKey = tx.posted_at.slice(0, 7); // e.g. '2026-03'

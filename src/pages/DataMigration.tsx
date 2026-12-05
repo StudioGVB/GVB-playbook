@@ -116,20 +116,31 @@ export default function DataMigration() {
       }
     }
 
-    // Also check for individual storage
-    const projectsData = localStorage.getItem('projects');
-    const tasksData = localStorage.getItem('tasks');
-    const sectionsData = localStorage.getItem('sections');
-    const costsData = localStorage.getItem('costs');
-    const brainDumpData = localStorage.getItem('brainDump');
-    const settingsData = localStorage.getItem('settings');
+    // Also check for individual storage (guarded against corrupted JSON)
+    const safeParseKey = (key: string) => {
+      const raw = localStorage.getItem(key);
+      if (!raw) return undefined;
+      try {
+        return JSON.parse(raw);
+      } catch (e) {
+        console.warn(`Could not parse localStorage key "${key}":`, e);
+        return undefined;
+      }
+    };
 
-    if (projectsData) foundData.projects = JSON.parse(projectsData);
-    if (tasksData) foundData.tasks = JSON.parse(tasksData);
-    if (sectionsData) foundData.sections = JSON.parse(sectionsData);
-    if (costsData) foundData.costs = JSON.parse(costsData);
-    if (brainDumpData) foundData.brainDump = JSON.parse(brainDumpData);
-    if (settingsData) foundData.settings = JSON.parse(settingsData);
+    const parsedProjects = safeParseKey('projects');
+    const parsedTasks = safeParseKey('tasks');
+    const parsedSections = safeParseKey('sections');
+    const parsedCosts = safeParseKey('costs');
+    const parsedBrainDump = safeParseKey('brainDump');
+    const parsedSettings = safeParseKey('settings');
+
+    if (parsedProjects) foundData.projects = parsedProjects;
+    if (parsedTasks) foundData.tasks = parsedTasks;
+    if (parsedSections) foundData.sections = parsedSections;
+    if (parsedCosts) foundData.costs = parsedCosts;
+    if (parsedBrainDump) foundData.brainDump = parsedBrainDump;
+    if (parsedSettings) foundData.settings = parsedSettings;
 
     if (Object.keys(foundData).length > 0) {
       setJsonData(JSON.stringify(foundData, null, 2));

@@ -24,7 +24,7 @@ import { useWeeklyBoosts } from '@/hooks/useWeeklyBoosts';
 import { useFinanceTrips } from '@/hooks/useFinanceTrips';
 import { useWeekTypes } from '@/hooks/useWeekTypes';
 import { computePolicySnapshot, computeRequiredGoalSavingsMonthly, computeWeekVariableSpend, isInternalTransferTx, isInAnyTrip } from '@/lib/policyEngine';
-import { isTxInAnyTripSpend, tripTxNetBase, computePoolAndTripSpendInRange, type PoolFundedSummaryItem } from '@/lib/tripEngine';
+import { isTxInAnyTripSpend, tripTxNetBase, computePoolAndTripSpendInRange, computeTripOverspendByTxId, type PoolFundedSummaryItem } from '@/lib/tripEngine';
 import {
   computeMonthDailyAllowancePlan,
   computeMonthStashSweepSummary,
@@ -216,6 +216,13 @@ export default function FinanceMonthly() {
     let incomeTotal = 0;
     const catTotals = new Map<string, number>();
     const paidFixedTxns: Array<{ id: string; name: string; amount: number; date: Date; fixedExpenseId?: string | null; categoryId?: string | null }> = [];
+    const tripExcessMap = computeTripOverspendByTxId({
+      transactions: dedupedAllTxns,
+      trips,
+      goals: finance.goals,
+      convertToBase: finance.convertToBase,
+      alreadyDeduplicated: true,
+    });
 
     let gammaSalaryCounted = false;
     for (const tx of monthTxns) {
@@ -236,6 +243,20 @@ export default function FinanceMonthly() {
         rawText.includes('11labs') ||
         rawText.includes('etsy');
 
+      if (isInternalTransferTx(tx) || tx.is_transfer || tx.transfer_status === 'confirmed' || tx.transfer_status === 'auto_confirmed') {
+        continue;
+      }
+
+      if (isTxInAnyTripSpend(tx, trips)) {
+        const excess = tripExcessMap.get(tx.id);
+        if (excess && Math.abs(excess.excessAmount) > 0.004) {
+          const catId = tx.category_id || '__uncategorised';
+          catTotals.set(catId, Math.max(0, (catTotals.get(catId) || 0) + excess.excessAmount));
+          funSpent = Math.max(0, funSpent + excess.excessAmount);
+        }
+        continue;
+      }
+
       if ((tx as any).is_refund && tx.amount > 0) {
         const amt = Math.abs(baseAmt(tx));
         const catId = tx.category_id || '__uncategorised';
@@ -245,10 +266,6 @@ export default function FinanceMonthly() {
         } else {
           funSpent = Math.max(0, funSpent - amt);
         }
-        continue;
-      }
-
-      if (isInternalTransferTx(tx) || tx.is_transfer || tx.transfer_status === 'confirmed' || tx.transfer_status === 'auto_confirmed') {
         continue;
       }
 
@@ -270,7 +287,6 @@ export default function FinanceMonthly() {
       if (tx.transfer_status === 'confirmed' || tx.transfer_status === 'auto_confirmed') continue;
       if (isInternalTransferTx(tx)) continue;
       if ((tx as any).goal_id || (tx as any).is_travel_spend || (tx as any).trip_id) continue;
-      if (isTxInAnyTripSpend(tx, trips)) continue;
       if (cat?.exclude_from_reports) continue;
 
       const amt = Math.abs(baseAmt(tx));
@@ -327,11 +343,22 @@ export default function FinanceMonthly() {
     const dailyData = Array.from({ length: daysInMonth }, () => ({ essential: 0, fun: 0 }));
 
     for (const tx of monthTxns) {
-      if (tx.amount >= 0 || tx.is_transfer) continue;
+      if (tx.is_transfer) continue;
       if (tx.transfer_status === 'confirmed' || tx.transfer_status === 'auto_confirmed') continue;
       if (isInternalTransferTx(tx)) continue;
+      if (isTxInAnyTripSpend(tx, trips)) {
+        const excess = tripExcessMap.get(tx.id);
+        if (excess && Math.abs(excess.excessAmount) > 0.004) {
+          const d = parseUkDate(tx.posted_at);
+          const dayIdx = getDate(d) - 1;
+          if (dayIdx >= 0 && dayIdx < daysInMonth) {
+            dailyData[dayIdx].fun = Math.max(0, dailyData[dayIdx].fun + excess.excessAmount);
+          }
+        }
+        continue;
+      }
+      if (tx.amount >= 0) continue;
       if ((tx as any).goal_id || (tx as any).is_travel_spend || (tx as any).trip_id) continue;
-      if (isTxInAnyTripSpend(tx, trips)) continue;
       const fixedFlag = isFixedTx(tx);
       const fixedOverage = Number((tx as any).fixed_overage_amount) || 0;
       if (fixedFlag && fixedOverage <= 0) continue;
@@ -354,7 +381,7 @@ export default function FinanceMonthly() {
     for (const r of reimbursementsOn(monthIso)) incomeTotal += r.amount;
 
     return { essentialSpent, funSpent, fixedSpent, incomeTotal, variableCategoryBreakdown, paidFixedTxns, dailyData };
-  }, [monthTxns, catMap, essentialCatIds, monthStart, isFixedTx, reimbursementsOn, trips]);
+  }, [monthTxns, dedupedAllTxns, finance.goals, finance.convertToBase, catMap, essentialCatIds, monthStart, isFixedTx, reimbursementsOn, trips]);
 
   // Separate holiday & savings pot spend in this month (transparent visibility without distorting normal living spend)
   const monthPoolSpend = useMemo(() => {
@@ -411,8 +438,15 @@ export default function FinanceMonthly() {
 
   const currentWeekSummary = useMemo(() => {
     const ws = startOfWeek(new Date(), { weekStartsOn: 1 });
-    return computeWeekVariableSpend(finance.transactions, finance.categories, ws, trips);
-  }, [finance.transactions, finance.categories, trips]);
+    return computeWeekVariableSpend(
+      finance.transactions,
+      finance.categories,
+      ws,
+      trips,
+      finance.goals,
+      finance.convertToBase,
+    );
+  }, [finance.transactions, finance.categories, finance.goals, finance.convertToBase, trips]);
 
   const currentDayOfWeek = Math.max(1, ((today.getDay() + 6) % 7) + 1); // 1=Mon..7=Sun
   const daysLeftInActiveWeek = Math.max(1, 8 - currentDayOfWeek);
@@ -436,9 +470,10 @@ export default function FinanceMonthly() {
       categories: finance.categories,
       goals: finance.goals,
       trips,
+      convertToBase: finance.convertToBase,
       today,
     });
-  }, [monthAllowancePlan, dedupedAllTxns, finance.categories, finance.goals, trips]);
+  }, [monthAllowancePlan, dedupedAllTxns, finance.categories, finance.goals, finance.convertToBase, trips]);
 
   const activeWeekSnapshot = useMemo(() => {
     if (!assumptions || !allDataReady) return null;

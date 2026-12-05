@@ -240,7 +240,7 @@ export function isDuplicatePair(a: any, b: any): { isDuplicate: boolean; keeper:
   return { isDuplicate: true, keeper: earlier, duplicate: later };
 }
 
-export function deduplicateTransactions<T extends any>(transactions: T[]): DeduplicationResult<T> {
+export function deduplicateTransactions<T extends Record<string, any>>(transactions: T[]): DeduplicationResult<T> {
   const duplicateIdSet = new Set<string>();
   const duplicatesToDelete: string[] = [];
   const categoryTransfers: Record<string, string> = {};
@@ -334,7 +334,7 @@ export function deduplicateTransactions<T extends any>(transactions: T[]): Dedup
  * - Partial payback (Payback < Expense): Payback becomes £0.00 (neutral — £0 income), and Expense only deducts the remaining uncovered amount (Expense - Payback) from weekly/monthly spending.
  * - Excess payback (Payback > Expense): Expense becomes £0.00 (neutral — £0 spending), and Payback only adds the remaining excess amount (Payback - Expense) to income.
  */
-export function applyPairedPaybackNetting<T extends any>(transactions: T[]): T[] {
+export function applyPairedPaybackNetting<T extends Record<string, any>>(transactions: T[]): T[] {
   if (!transactions || transactions.length === 0) return transactions;
 
   // Clone items and restore original baseline amounts so repeated calls are 100% idempotent

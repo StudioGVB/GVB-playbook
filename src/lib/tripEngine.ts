@@ -660,3 +660,100 @@ export function computePoolAndTripSpendInRange(params: {
   };
 }
 
+export interface TripExcessTxInfo {
+  tx: FinanceTransaction;
+  trip: FinanceTrip;
+  /** Positive amount spilling over into weekly/monthly spending (negative if a refund reduced prior excess) */
+  excessAmount: number;
+  /** Portion of this transaction covered by the Trip Fund pot */
+  coveredByTripPot: number;
+}
+
+/**
+ * Chronologically walks each trip's transactions against its linked Trip Fund (`totalFundedBudget`).
+ * - While cumulative trip spend <= Trip Fund, excessAmount is 0 (100% funded by the Trip Pot).
+ * - Once the Trip Fund runs out, any further spending (including the crossing portion of the
+ *   transaction that exhausts the pot) spills over into Weekly Spending Allowance as excess.
+ */
+export function computeTripOverspendByTxId(params: {
+  transactions: FinanceTransaction[];
+  trips: FinanceTrip[];
+  goals: FinanceGoal[];
+  convertToBase?: (amount: number, currency: string) => number;
+  alreadyDeduplicated?: boolean;
+}): Map<string, TripExcessTxInfo> {
+  const {
+    transactions,
+    trips,
+    goals,
+    convertToBase = (a) => a,
+    alreadyDeduplicated = false,
+  } = params;
+
+  const result = new Map<string, TripExcessTxInfo>();
+  if (!trips || trips.length === 0 || !goals || goals.length === 0) return result;
+
+  const cleanedTxs = alreadyDeduplicated
+    ? transactions
+    : deduplicateTransactions(transactions).cleaned;
+
+  const goalById = new Map(goals.map(g => [g.id, g]));
+
+  // Group matched trip transactions by trip.id in a single pass
+  const txsByTripId = new Map<string, FinanceTransaction[]>();
+  for (const tx of cleanedTxs) {
+    const matchedTrip = resolveTripForTransaction(tx, trips);
+    if (!matchedTrip) continue;
+    const list = txsByTripId.get(matchedTrip.id);
+    if (list) list.push(tx);
+    else txsByTripId.set(matchedTrip.id, [tx]);
+  }
+
+  for (const trip of trips) {
+    const linkedGoal = trip.goal_id ? goalById.get(trip.goal_id) || null : null;
+    if (!linkedGoal) continue;
+
+    const tripTxs = txsByTripId.get(trip.id);
+    if (!tripTxs || tripTxs.length === 0) continue;
+
+    // Sort oldest-first so excess always lands on the exact day/week where the trip fund runs out
+    tripTxs.sort((a, b) => {
+      const diff = parseUkDate(a.posted_at).getTime() - parseUkDate(b.posted_at).getTime();
+      return diff !== 0 ? diff : a.id.localeCompare(b.id);
+    });
+
+    // Compute total funded budget for this trip pot (current assigned + already-settled pot spends)
+    let settledSpent = 0;
+    for (const tx of tripTxs) {
+      if (trip.goal_id && (tx as any).goal_id === trip.goal_id) {
+        settledSpent += tripTxNetBase(tx);
+      }
+    }
+    const currentAssignedBase = Math.round(convertToBase(linkedGoal.assigned_amount || 0, linkedGoal.currency || 'GBP') * 100) / 100;
+    const potBudget = Math.max(0, Math.round((currentAssignedBase + Math.max(0, settledSpent)) * 100) / 100);
+
+    let runningSpend = 0;
+    for (const tx of tripTxs) {
+      const net = tripTxNetBase(tx); // +expense, -refund
+      const prevSpend = runningSpend;
+      runningSpend = Math.max(0, Math.round((runningSpend + net) * 100) / 100);
+
+      const prevExcess = Math.max(0, prevSpend - potBudget);
+      const newExcess = Math.max(0, runningSpend - potBudget);
+      const excessDelta = Math.round((newExcess - prevExcess) * 100) / 100;
+
+      if (Math.abs(excessDelta) > 0.005) {
+        result.set(tx.id, {
+          tx,
+          trip,
+          excessAmount: excessDelta,
+          coveredByTripPot: Math.round((net - excessDelta) * 100) / 100,
+        });
+      }
+    }
+  }
+
+  return result;
+}
+
+

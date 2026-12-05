@@ -7,6 +7,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Plane, Calendar, Plus, ArrowRight, MapPin, Sparkles } from 'lucide-react';
 import { useFinanceTrips } from '@/hooks/useFinanceTrips';
+import { parseLocalDateOnly } from '@/lib/tripEngine';
 import { format, differenceInDays, differenceInCalendarDays } from 'date-fns';
 import { toast } from 'sonner';
 
@@ -31,19 +32,26 @@ export default function TravelOverview() {
   const upcoming = useMemo(
     () =>
       trips
-        .filter(t => !t.end_date || new Date(t.end_date) >= today)
+        .filter(t => {
+          const end = parseLocalDateOnly(t.end_date);
+          return !end || end >= today;
+        })
         .sort((a, b) => (a.start_date || '9999').localeCompare(b.start_date || '9999')),
     [trips, today],
   );
 
   const active = upcoming.find(t => {
-    if (!t.start_date || !t.end_date) return false;
-    const s = new Date(t.start_date);
-    const e = new Date(t.end_date);
+    const s = parseLocalDateOnly(t.start_date);
+    const e = parseLocalDateOnly(t.end_date);
+    if (!s || !e) return false;
     return s <= today && e >= today;
   });
 
-  const nextTrip = upcoming.find(t => t !== active && t.start_date && new Date(t.start_date) > today);
+  const nextTrip = upcoming.find(t => {
+    if (t === active) return false;
+    const s = parseLocalDateOnly(t.start_date);
+    return Boolean(s && s > today);
+  });
 
   const handleQuickAdd = async () => {
     if (!quickName.trim()) {
@@ -51,14 +59,14 @@ export default function TravelOverview() {
       return;
     }
     const trip = await createTrip(quickName.trim());
-    if (trip && (quickStart || quickEnd || quickNotes)) {
+    if (!trip) return;
+    if (quickStart || quickEnd || quickNotes) {
       await updateTrip(trip.id, {
         start_date: quickStart || null,
         end_date: quickEnd || null,
         notes: quickNotes || null,
       }, true);
     }
-    toast.success('Trip added');
     setQuickName('');
     setQuickStart('');
     setQuickEnd('');

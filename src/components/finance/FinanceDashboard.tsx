@@ -15,7 +15,7 @@ import { useWeeklyBoosts } from '@/hooks/useWeeklyBoosts';
 import { useWeekTypes } from '@/hooks/useWeekTypes';
 import { useFinanceTrips } from '@/hooks/useFinanceTrips';
 import { computePolicySnapshot, computeWeekVariableSpend, isInternalTransferTx } from '@/lib/policyEngine';
-import { isTxInAnyTripSpend } from '@/lib/tripEngine';
+import { isTxInAnyTripSpend, computeTripOverspendByTxId } from '@/lib/tripEngine';
 import { parseCoverMeta } from '@/lib/overspendCover';
 import { isGoalArchived } from '@/lib/goalArchive';
 import { deduplicateTransactions } from '@/lib/deduplication';
@@ -200,7 +200,9 @@ export function FinanceDashboard() {
       finance.transactions,
       finance.categories,
       weekStart,
-      trips
+      trips,
+      finance.goals,
+      finance.convertToBase,
     );
     const bars = DAY_LABELS.map((label, idx) => ({
       label,
@@ -213,7 +215,7 @@ export function FinanceDashboard() {
       funSpentThisWeek: breakdown.funSpent,
       weekDailyBars: bars,
     };
-  }, [finance.transactions, finance.categories, weekStart, trips]);
+  }, [finance.transactions, finance.categories, finance.goals, finance.convertToBase, weekStart, trips]);
 
   // Monthly spend (deduplicated to match Monthly Report)
   const { essentialSpentMonth, funSpentMonth, fixedSpentMonth, extraFixedBillsMonth } = useMemo(() => {
@@ -222,15 +224,29 @@ export function FinanceDashboard() {
     let fixed = 0;
     let extraFixed = 0;
     const { cleaned: dedupedTxs } = deduplicateTransactions(finance.transactions);
+    const tripExcessMap = computeTripOverspendByTxId({
+      transactions: dedupedTxs,
+      trips,
+      goals: finance.goals,
+      convertToBase: finance.convertToBase,
+      alreadyDeduplicated: true,
+    });
 
     for (const tx of dedupedTxs) {
       if (tx.is_reimbursable || tx.is_transfer) continue;
       if (tx.transfer_status === 'confirmed' || tx.transfer_status === 'auto_confirmed') continue;
       if (isInternalTransferTx(tx)) continue;
-      if ((tx as any).goal_id || (tx as any).is_travel_spend || (tx as any).trip_id) continue;
-      if (isTxInAnyTripSpend(tx, trips)) continue;
       const d = getEffectiveTxMonthDate(tx, catMap);
       if (d < monthStart || d > monthEnd) continue;
+
+      if (isTxInAnyTripSpend(tx, trips)) {
+        const excess = tripExcessMap.get(tx.id);
+        if (excess && Math.abs(excess.excessAmount) > 0.004) {
+          fun = Math.max(0, fun + excess.excessAmount);
+        }
+        continue;
+      }
+      if ((tx as any).goal_id || (tx as any).is_travel_spend || (tx as any).trip_id) continue;
 
       extraFixed += Number((tx as any).extra_fixed_bill_amount) || 0;
 
@@ -274,7 +290,7 @@ export function FinanceDashboard() {
       fixedSpentMonth: fixed,
       extraFixedBillsMonth: extraFixed,
     };
-  }, [finance.transactions, monthStart, monthEnd, catMap, essentialCatIds, isFixedTx, trips]);
+  }, [finance.transactions, finance.goals, finance.convertToBase, monthStart, monthEnd, catMap, essentialCatIds, isFixedTx, trips]);
 
   if (assumptionsLoading || !snapshot) {
     return (

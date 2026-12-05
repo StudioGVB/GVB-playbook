@@ -10,7 +10,7 @@ import { useWeeklyBoosts } from '@/hooks/useWeeklyBoosts';
 import { useWeekTypes } from '@/hooks/useWeekTypes';
 import { useFinanceTrips } from '@/hooks/useFinanceTrips';
 import { computePolicySnapshot, computeActualSpendingIncome, computeWeekVariableSpend, computeTypicalWeeklyVariableSpend, evaluateMidMonthPotFeasibility, isInternalTransferTx, getTripInWeek } from '@/lib/policyEngine';
-import { isTxInAnyTripSpend, computePoolAndTripSpendInRange, type PoolFundedSummaryItem } from '@/lib/tripEngine';
+import { isTxInAnyTripSpend, computePoolAndTripSpendInRange, computeTripPoolStats, type PoolFundedSummaryItem } from '@/lib/tripEngine';
 import { deduplicateTransactions } from '@/lib/deduplication';
 import { parseCoverMeta, planOverspendCover, planUnderspendRepay, type CoverMeta, type CoverStep } from '@/lib/overspendCover';
 import { formatCurrency, baseAmt, parseUkDate } from '@/lib/financeUtils';
@@ -162,7 +162,9 @@ export default function FinanceBudget() {
     return Math.round((baseAmount / oneInBase) * 100) / 100;
   };
 
-  const handleAddBoost = async (goalId: string, amount: number, note?: string) => {
+  const handleAddBoost = async (goalId: string, amount: number, note?: string, silent = false): Promise<boolean> => {
+    const ok = await addBoost(goalId, amount, note, undefined, silent);
+    if (!ok) return false;
     const goal = finance.goals.find(g => g.id === goalId);
     if (goal) {
       const currentAssigned = goal.assigned_amount || 0;
@@ -170,11 +172,13 @@ export default function FinanceBudget() {
       const newAssigned = Math.max(0, Math.round((currentAssigned - nativeDelta) * 100) / 100);
       await finance.updateGoal(goalId, { assigned_amount: newAssigned } as any);
     }
-    await addBoost(goalId, amount, note);
+    return true;
   };
 
   const handleRemoveBoost = async (boostId: string) => {
     const boost = boosts.find(b => b.id === boostId);
+    const ok = await removeBoost(boostId);
+    if (!ok) return;
     if (boost) {
       const goal = finance.goals.find(g => g.id === boost.goal_id);
       if (goal) {
@@ -185,7 +189,6 @@ export default function FinanceBudget() {
         } as any);
       }
     }
-    await removeBoost(boostId);
     toast.success(boost && boost.amount < 0 ? 'Returned weekly deduction back to budget' : 'Boost removed');
   };
 
@@ -203,11 +206,13 @@ export default function FinanceBudget() {
     const baseCur = (finance.settings?.base_currency || 'GBP').toUpperCase();
     let targetGoalId = existingGoalId || '';
     let targetGoalName = potName?.trim() || 'Savings Pot';
+    let prevExistingAssigned: number | null = null;
+    let prevExistingTarget: number | null = null;
 
     if (saveForMonthlyPayday) {
       const nextMonthDeadline = format(endOfMonth(addMonths(new Date(), 1)), 'yyyy-MM-dd');
       if (mode === 'new') {
-        await finance.addGoal({
+        const created = await finance.addGoal({
           name: targetGoalName,
           description: 'Scheduled for Monthly Payday allocation',
           target_amount: totalAmount,
@@ -218,16 +223,18 @@ export default function FinanceBudget() {
           color: color || '#FF2EB8',
           deadline: nextMonthDeadline,
         } as any);
+        if (!created) return;
       } else if (existingGoalId) {
         const existing = finance.goals.find(g => g.id === existingGoalId);
         if (!existing) return;
         targetGoalName = existing.name;
         const nativeAdd = toGoalNative(totalAmount, existing.currency);
         const newTarget = Math.round(((existing.target_amount || 0) + nativeAdd) * 100) / 100;
-        await finance.updateGoal(existing.id, {
+        const updatedOk = await finance.updateGoal(existing.id, {
           target_amount: newTarget,
           deadline: existing.deadline || nextMonthDeadline,
         } as any);
+        if (!updatedOk) return;
       }
       toast.success(
         `Saved "${targetGoalName}" (${formatCurrency(totalAmount, baseCur)}) for your next Monthly Payday split — your weekly budget stays untouched! 🗓️`,
@@ -253,13 +260,16 @@ export default function FinanceBudget() {
       const existing = finance.goals.find(g => g.id === existingGoalId);
       if (!existing) return;
       targetGoalName = existing.name;
+      prevExistingAssigned = existing.assigned_amount || 0;
+      prevExistingTarget = existing.target_amount || 0;
       const nativeAdd = toGoalNative(totalAmount, existing.currency);
-      const newAssigned = Math.round(((existing.assigned_amount || 0) + nativeAdd) * 100) / 100;
-      const newTarget = Math.max(existing.target_amount || 0, newAssigned);
-      await finance.updateGoal(existing.id, {
+      const newAssigned = Math.round((prevExistingAssigned + nativeAdd) * 100) / 100;
+      const newTarget = Math.max(prevExistingTarget, newAssigned);
+      const updatedOk = await finance.updateGoal(existing.id, {
         assigned_amount: newAssigned,
         target_amount: newTarget,
       } as any);
+      if (!updatedOk) return;
     }
 
     const baseWeekStart = startOfWeek(new Date(), { weekStartsOn: 1 });
@@ -289,6 +299,16 @@ export default function FinanceBudget() {
         `Saved ${formatCurrency(totalAmount, baseCur)} into "${targetGoalName}" — taking ${formatCurrency(totalAmount / weeksCount, baseCur)}/wk over ${weeksCount} week${weeksCount > 1 ? 's' : ''}! 🎉`,
         { duration: 7000 }
       );
+    } else {
+      // Roll back assigned_amount so failed weekly deductions never leave phantom funded cash
+      if (mode === 'new' && targetGoalId) {
+        await finance.updateGoal(targetGoalId, { assigned_amount: 0 } as any);
+      } else if (existingGoalId && prevExistingAssigned !== null && prevExistingTarget !== null) {
+        await finance.updateGoal(existingGoalId, {
+          assigned_amount: prevExistingAssigned,
+          target_amount: prevExistingTarget,
+        } as any);
+      }
     }
   };
 
@@ -353,7 +373,7 @@ export default function FinanceBudget() {
     return computePolicySnapshot(
       assumptions, finance.accounts, dedupedTransactions,
       finance.categories, finance.goals, finance.convertToBase,
-      fixedExpensesMonthly, boostAmount, typeof wtMap === 'function' ? wtMap() : wtMap, trips, fixedExpensesMonthlyAll,
+      fixedExpensesMonthly, boostAmount, wtMap, trips, fixedExpensesMonthlyAll,
       referenceDateForEngine
     );
   }, [assumptions, allDataReady, finance.accounts, dedupedTransactions, finance.categories, finance.goals, finance.convertToBase, fixedExpensesMonthly, fixedExpensesMonthlyAll, boostAmount, wtMap, trips, referenceDateForEngine]);
@@ -365,8 +385,10 @@ export default function FinanceBudget() {
   const handleStashWithdraw = async () => {
     if (!stashGoal || stashBalance <= 0) return;
     const amount = Math.min(50, stashBalance);
-    await handleAddBoost(stashGoal.id, amount, 'Stash top-up');
-    toast.success(`Added ${fmt(amount)} from Savings Stash to this week's budget`);
+    const ok = await handleAddBoost(stashGoal.id, amount, 'Stash top-up', true);
+    if (ok) {
+      toast.success(`Added ${fmt(amount)} from Savings Stash to this week's budget`);
+    }
   };
 
   const now = selectedDate;
@@ -390,7 +412,14 @@ export default function FinanceBudget() {
     const prevWeekKey = format(prevWeekStart, 'yyyy-MM-dd');
     const SETTLE_VERSION = 18;
 
-    const prevWeekSpend = computeWeekVariableSpend(dedupedTransactions, finance.categories, prevWeekStart, trips);
+    const prevWeekSpend = computeWeekVariableSpend(
+      dedupedTransactions,
+      finance.categories,
+      prevWeekStart,
+      trips,
+      finance.goals,
+      finance.convertToBase,
+    );
     const prevEssentialSpent = prevWeekSpend.essentialSpent;
     const prevFunSpent = prevWeekSpend.funSpent;
     const prevWeekBoost = boosts
@@ -405,20 +434,15 @@ export default function FinanceBudget() {
       finance.convertToBase,
       fixedExpensesMonthly,
       prevWeekBoost,
-      typeof wtMap === 'function' ? wtMap() : wtMap,
+      wtMap,
       trips,
       fixedExpensesMonthlyAll,
       prevWeekStart,
     );
 
-    // Strictly match last week's displayed budget: last week's Essentials + last week's Weekly Fun Budget
-    // On travel weeks, your living allowance was budgeted from income but not spent on normal day-to-day living.
-    // It automatically sweeps straight into Savings Stash as an extra holiday buffer / shock absorber!
-    const isPrevTravelWeek = Boolean(getTripInWeek(prevWeekStart, trips));
-    const prevPlan = prevWeekSnapshot.weekAllowancePlan;
-    const travelWeekAllowance = isPrevTravelWeek
-      ? ((prevPlan?.weeklyTotalSpendCap ?? 0) + (prevPlan?.holidaySavedLivingAllowance ?? 0))
-      : 0;
+    // Strictly match last week's displayed budget: last week's Essentials + last week's Weekly Fun Budget.
+    // On holiday weeks, the full weekly allowance stays live in Weekly Spending (acting as backup if the
+    // Trip Fund runs out), and whatever remains unspent at week's end sweeps cleanly into Savings Stash.
     const meta: CoverMeta = parseCoverMeta(stashGoal?.description);
     const closedPrev = meta.closed_weeks?.[prevWeekKey];
     const isCurrentVersionSettled =
@@ -429,9 +453,7 @@ export default function FinanceBudget() {
     // Never recompute last week's budget dynamically from live cash or today's debt.
     const totalBudget = (closedPrev && isCurrentVersionSettled)
       ? closedPrev.totalBudget
-      : (isPrevTravelWeek
-          ? travelWeekAllowance
-          : (prevWeekSnapshot.weeklyEssentialBudget + prevWeekSnapshot.weeklyFunBudget));
+      : (prevWeekSnapshot.weeklyEssentialBudget + prevWeekSnapshot.weeklyFunBudget);
     const totalSpent = Math.round((prevEssentialSpent + prevFunSpent) * 100) / 100;
     const netDifference = Math.round((totalBudget - totalSpent) * 100) / 100;
 
@@ -635,24 +657,32 @@ export default function FinanceBudget() {
           ? { week: prevWeekKey, overspend: Math.abs(netDifference), steps, leftoverDebt: carryDebt }
           : null,
       };
+      let stashSaved = false;
       if (stashGoal) {
-        await finance.updateGoal(stashGoal.id, {
+        stashSaved = await finance.updateGoal(stashGoal.id, {
           assigned_amount: nextStashAmount,
           is_stash: true,
           description: JSON.stringify(newMeta),
         } as any);
       } else {
-        await finance.addGoal({
+        const createdStash = await finance.addGoal({
           name: 'Savings Stash', target_amount: 9999, currency: baseCurrency, priority: 3,
           safety_mode: 'balanced', assigned_amount: nextStashAmount, color: '#10b981', is_stash: true,
           description: JSON.stringify(newMeta),
         } as any);
+        stashSaved = Boolean(createdStash);
+      }
+
+      if (!stashSaved) {
+        settleRef.current = null;
+        return;
       }
 
       // Debt for this week (engine only uses stored debt once a settle has run for this week)
       await updateAssumptions({ carry_forward_debt: carryDebt, last_debt_week: thisWeekKey }, true);
 
       // Summary toast — only show when settling this week for the first time, never on repeat page loads
+      const isPrevTravelWeek = Boolean(getTripInWeek(prevWeekStart, trips));
       if (isFirstSettleForWeek) {
         if (netDifference < 0) {
           const parts = steps.map(s => `${fmt(s.amount)} ${s.source === 'next_week' ? 'from next week' : `from ${s.name}`}`);
@@ -692,11 +722,18 @@ export default function FinanceBudget() {
   ), [finance.categories]);
 
   // Categorize transactions from last 28 days + unified weekly variable spend
-  const { essentials, funCategories, allVariableCategories, essentialSpentThisWeek, funSpentThisWeek, thisWeekByCategory, thisWeekTxns, dailySpendingStacked } = useMemo(() => {
+  const { essentials, funCategories, allVariableCategories, essentialSpentThisWeek, funSpentThisWeek, tripExcessSpentThisWeek, thisWeekByCategory, thisWeekTxns, dailySpendingStacked } = useMemo(() => {
     const cutoff = startOfDay(subDays(weekEnd, 28));
     const transactions = dedupedTransactions;
 
-    const weekSummary = computeWeekVariableSpend(transactions, finance.categories, weekStart, trips);
+    const weekSummary = computeWeekVariableSpend(
+      transactions,
+      finance.categories,
+      weekStart,
+      trips,
+      finance.goals,
+      finance.convertToBase,
+    );
 
     const spendTxns = transactions.filter(tx => {
       if (tx.amount >= 0 || tx.is_transfer || tx.is_reimbursable) return false;
@@ -763,6 +800,7 @@ export default function FinanceBudget() {
     const thisWeekByCategory = weekSummary.byCategory;
     const essentialSpentThisWeek = weekSummary.essentialSpent;
     const funSpentThisWeek = weekSummary.funSpent;
+    const tripExcessSpentThisWeek = weekSummary.tripExcessSpent;
     const thisWeekTxns = weekSummary.txns;
     const dailySpendingStacked = weekSummary.daily;
 
@@ -778,11 +816,12 @@ export default function FinanceBudget() {
       allVariableCategories,
       essentialSpentThisWeek,
       funSpentThisWeek,
+      tripExcessSpentThisWeek,
       thisWeekByCategory,
       thisWeekTxns,
       dailySpendingStacked,
     };
-  }, [dedupedTransactions, finance.categories, weekStart, weekEnd, trips, catMap, essentialCatIds]);
+  }, [dedupedTransactions, finance.categories, finance.goals, finance.convertToBase, weekStart, weekEnd, trips, catMap, essentialCatIds]);
 
   const weekPoolSpend = useMemo(() => {
     return computePoolAndTripSpendInRange({
@@ -1091,23 +1130,48 @@ export default function FinanceBudget() {
       {(snapshot.isTravelWeek || (snapshot.weekAllowancePlan?.tripDaysCount ?? 0) > 0) && (() => {
         const tripDaysInWeek = snapshot.weekAllowancePlan?.tripDaysCount ?? 0;
         const homeDaysInWeek = snapshot.weekAllowancePlan?.homeDaysCount ?? 7;
-        const holidaySaved = snapshot.weekAllowancePlan?.holidaySavedLivingAllowance ?? 0;
         const weekTrip = snapshot.activeTrip || getTripInWeek(weekStart, trips);
+        const weekTripGoal = weekTrip?.goal_id
+          ? finance.goals.find(g => g.id === weekTrip.goal_id) || null
+          : null;
+        const weekTripStats = weekTrip
+          ? computeTripPoolStats({
+              trip: weekTrip,
+              goal: weekTripGoal,
+              transactions: dedupedTransactions,
+              allTrips: trips,
+              convertToBase: finance.convertToBase,
+              now: today,
+            })
+          : null;
+        const poolTotal = weekTripStats?.totalFundedBudget ?? snapshot.travelPoolAmount;
+        const poolSpent = weekTripStats?.totalSpent ?? snapshot.travelPoolSpent;
+        const poolRemaining = weekTripStats?.poolRemainingClamped ?? snapshot.travelPoolRemaining;
+        const isPoolExhausted = (poolTotal > 0 && poolRemaining <= 0 && poolSpent > poolTotal) || tripExcessSpentThisWeek > 0;
+
         return (
-          <Card className="border-2 border-sky-300/70 bg-sky-50/70 dark:bg-sky-950/30 shadow-none">
+          <Card className={cn(
+            "border-2 shadow-none",
+            isPoolExhausted
+              ? "border-amber-300/80 bg-amber-50/70 dark:bg-amber-950/30"
+              : "border-sky-300/70 bg-sky-50/70 dark:bg-sky-950/30"
+          )}>
             <CardContent className="p-3.5 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-sky-500/15 flex items-center justify-center flex-shrink-0">
-                  <Plane className="w-4 h-4 text-sky-600" />
+                <div className={cn(
+                  "w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0",
+                  isPoolExhausted ? "bg-amber-500/15" : "bg-sky-500/15"
+                )}>
+                  <Plane className={cn("w-4 h-4", isPoolExhausted ? "text-amber-600" : "text-sky-600")} />
                 </div>
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-foreground">
-                    {weekTrip?.name || 'Holiday'} · {homeDaysInWeek === 0 ? 'Full Holiday Week' : `Partial Holiday Week (${homeDaysInWeek}d home · ${tripDaysInWeek}d away)`}
+                    {weekTrip?.name || 'Holiday'} · {homeDaysInWeek === 0 ? 'Full Holiday Week' : `${tripDaysInWeek}d away · ${homeDaysInWeek}d home`}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    {homeDaysInWeek === 0
-                      ? `Normal living paused. Travel Pool: ${fmt(snapshot.travelPoolRemaining)} of ${fmt(snapshot.travelPoolAmount)} left (${fmt(snapshot.travelPoolSpent)} spent).`
-                      : `Home budget pro-rated for ${homeDaysInWeek} home days · ${tripDaysInWeek} away days funded by Travel Pool (+${fmt(holidaySaved)} saved → Stash).`}
+                    {isPoolExhausted
+                      ? `Trip Fund empty (${fmt(poolSpent)} of ${fmt(poolTotal)} used). ${tripExcessSpentThisWeek > 0 ? `${fmt(tripExcessSpentThisWeek)} excess this week is` : 'Extra trip spend is'} tapping into your weekly spending allowance.`
+                      : `Trip Fund: ${fmt(poolRemaining)} of ${fmt(poolTotal)} left (${fmt(poolSpent)} spent). Your full weekly allowance stays live as backup — anything unspent sweeps to Stash when the week ends.`}
                   </p>
                 </div>
               </div>
@@ -1127,52 +1191,32 @@ export default function FinanceBudget() {
       })()}
 
       {/* === EDITORIAL HERO === */}
-      {isCurrentWeek && snapshot.isTravelWeek && (snapshot.weekAllowancePlan?.homeDaysCount ?? 0) === 0 ? (
-        <div className="text-center pt-3 sm:pt-6 pb-2">
-          <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.2em] text-sky-600">
-            ✈️ Holiday Mode · {snapshot.activeTrip?.name || 'Active Trip'}
-          </span>
-          <h1 className="text-4xl xs:text-5xl sm:text-6xl md:text-7xl font-display font-black mt-2.5 sm:mt-4 mb-2 sm:mb-3 tracking-tight tabular-nums break-words text-sky-600">
-            {fmt(snapshot.travelPoolRemaining)}
-          </h1>
-          <p className="text-xs sm:text-base text-muted-foreground max-w-md mx-auto px-2">
-            Remaining in your Travel Pool ({fmt(snapshot.travelPoolSpent)} spent of {fmt(snapshot.travelPoolAmount)} funded). Normal weekly spending is paused while you're away!
-          </p>
-          <div className="mt-4 flex items-center justify-center gap-2">
-            <Button size="sm" className="bg-sky-500 hover:bg-sky-600 text-white font-bold gap-1.5" onClick={() => navigate('/')}>
-              <Plane className="w-3.5 h-3.5" /> Open Live Holiday Hub
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <div className="text-center pt-3 sm:pt-6 pb-2">
-          <span className={cn(
-            "text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.2em]",
-            !isCurrentWeek
-              ? (weekNetDifference >= 0 ? "text-emerald-600" : "text-amber-700")
-              : (isOverBudget ? "text-amber-700" : "text-muted-foreground/70")
-          )}>
-            {!isCurrentWeek
-              ? (weekNetDifference > 0 ? 'Week Closed · Underspent' : weekNetDifference < 0 ? 'Week Closed · Overspent' : 'Week Closed · On Target')
-              : (isOverBudget
-                  ? 'Slightly Over Budget This Week'
-                  : (snapshot.weekAllowancePlan?.tripDaysCount ?? 0) > 0
-                  ? `Safe to Spend (${snapshot.weekAllowancePlan?.homeDaysCount} Home Days)`
-                  : 'Safe to Spend This Week')}
-          </span>
-          <h1 className={cn(
-            "text-4xl xs:text-5xl sm:text-6xl md:text-7xl font-display font-black mt-2.5 sm:mt-4 mb-2 sm:mb-3 tracking-tight tabular-nums break-words",
-            !isCurrentWeek
-              ? (weekNetDifference >= 0 ? "text-emerald-600" : "text-amber-700")
-              : (isOverBudget ? "text-amber-700" : "text-[#FF2EB8]")
-          )}>
-            {!isCurrentWeek
-              ? (weekNetDifference >= 0 ? `+${fmt(weekNetDifference)}` : `−${fmt(Math.abs(weekNetDifference))}`)
-              : (isOverBudget ? `−${fmt(overAmount)}` : fmt(combinedSafeToSpend))}
-          </h1>
-          <p className="text-xs sm:text-base text-muted-foreground max-w-md mx-auto px-2">
-            {!isCurrentWeek ? (
-              weekNetDifference > 0 ? (
+      <div className="text-center pt-3 sm:pt-6 pb-2">
+        <span className={cn(
+          "text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.2em]",
+          !isCurrentWeek
+            ? (weekNetDifference >= 0 ? "text-emerald-600" : "text-amber-700")
+            : (isOverBudget ? "text-amber-700" : "text-muted-foreground/70")
+        )}>
+          {!isCurrentWeek
+            ? (weekNetDifference > 0 ? 'Week Closed · Underspent' : weekNetDifference < 0 ? 'Week Closed · Overspent' : 'Week Closed · On Target')
+            : (isOverBudget
+                ? 'Slightly Over Budget This Week'
+                : 'Safe to Spend This Week')}
+        </span>
+        <h1 className={cn(
+          "text-4xl xs:text-5xl sm:text-6xl md:text-7xl font-display font-black mt-2.5 sm:mt-4 mb-2 sm:mb-3 tracking-tight tabular-nums break-words",
+          !isCurrentWeek
+            ? (weekNetDifference >= 0 ? "text-emerald-600" : "text-amber-700")
+            : (isOverBudget ? "text-amber-700" : "text-[#FF2EB8]")
+        )}>
+          {!isCurrentWeek
+            ? (weekNetDifference >= 0 ? `+${fmt(weekNetDifference)}` : `−${fmt(Math.abs(weekNetDifference))}`)
+            : (isOverBudget ? `−${fmt(overAmount)}` : fmt(combinedSafeToSpend))}
+        </h1>
+        <p className="text-xs sm:text-base text-muted-foreground max-w-md mx-auto px-2">
+          {!isCurrentWeek ? (
+            weekNetDifference > 0 ? (
                 <>Auto-saved <span className="font-semibold text-emerald-600 tabular-nums">{fmt(weekNetDifference)}</span> straight into Savings Stash 💰</>
               ) : weekNetDifference < 0 ? (
                 <>Auto-deducted <span className="font-semibold text-amber-700 tabular-nums">{fmt(Math.abs(weekNetDifference))}</span> from Savings Stash 📉</>
@@ -1210,7 +1254,6 @@ export default function FinanceBudget() {
             </div>
           </div>
         </div>
-      )}
 
       {/* === BILLS & POTS PROTECTED VERIFICATION BAR === */}
       {snapshot.weekAllowancePlan && snapshot.weekAllowancePlan.segments.length > 0 && (() => {
@@ -2234,10 +2277,18 @@ export default function FinanceBudget() {
                                 </Select>
                                 <span
                                   className={`inline-block px-2 py-0.5 rounded-full font-bold text-[10px] uppercase ${
-                                    isEssential ? 'bg-purple-100 text-purple-700' : 'bg-emerald-100 text-emerald-700'
+                                    (tx as any).is_trip_excess
+                                      ? 'bg-amber-100 text-amber-800'
+                                      : isEssential
+                                        ? 'bg-purple-100 text-purple-700'
+                                        : 'bg-emerald-100 text-emerald-700'
                                   }`}
                                 >
-                                  {isEssential ? 'Essential' : 'Fun'}
+                                  {(tx as any).is_trip_excess
+                                    ? `✈️ Trip Excess${(tx as any).trip_excess_name ? ` · ${(tx as any).trip_excess_name}` : ''}`
+                                    : isEssential
+                                      ? 'Essential'
+                                      : 'Fun'}
                                 </span>
                               </div>
                             </div>
@@ -2245,6 +2296,11 @@ export default function FinanceBudget() {
                               <span className="text-sm font-bold tabular-nums text-slate-900">
                                 {fmt(amt)}
                               </span>
+                              {(tx as any).is_trip_excess && (tx as any).original_base_amount > amt + 0.01 && (
+                                <span className="text-[10px] font-medium text-amber-700 tabular-nums">
+                                  excess of {fmt((tx as any).original_base_amount)}
+                                </span>
+                              )}
                               {foreign && (
                                 <span className="text-[11px] font-medium text-slate-500 tabular-nums">
                                   {formatCurrency(foreign.amount, foreign.currency)} {foreign.currency}
@@ -2447,7 +2503,7 @@ function WaterfallRow({ label, value, prefix, muted, bold, accent }: {
 function BoostDialog({ goals, fmt, onAddBoost }: {
   goals: ReturnType<typeof useFinanceData>['goals'];
   fmt: (n: number) => string;
-  onAddBoost: (goalId: string, amount: number, note?: string) => Promise<void>;
+  onAddBoost: (goalId: string, amount: number, note?: string) => Promise<boolean | void>;
 }) {
   const [open, setOpen] = useState(false);
   const [selectedGoal, setSelectedGoal] = useState('');
@@ -2461,7 +2517,8 @@ function BoostDialog({ goals, fmt, onAddBoost }: {
     if (!selectedGoal || isNaN(amt) || amt <= 0) return;
     const goal = goals.find(g => g.id === selectedGoal);
     if (goal && amt > goal.assigned_amount) return;
-    await onAddBoost(selectedGoal, amt, note || undefined);
+    const ok = await onAddBoost(selectedGoal, amt, note || undefined);
+    if (ok === false) return;
     setOpen(false);
     setAmount('');
     setNote('');

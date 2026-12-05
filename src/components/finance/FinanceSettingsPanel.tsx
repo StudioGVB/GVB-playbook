@@ -644,7 +644,7 @@ export default function FinanceSettingsPanel({ finance }: Props) {
     { id: 'policy', label: 'Emergency & Policy', icon: Shield, badge: `${ladderState.activeMonths} Mo` },
     { id: 'currency', label: 'Currency & Timezone', icon: Globe, badge: baseCurrency },
     { id: 'categories', label: 'Categories & Sources', icon: Tag, badge: `${categories.length}` },
-    { id: 'security', label: 'Account & Security', icon: Lock },
+    { id: 'security', label: 'Account & Security', icon: Lock, badge: undefined },
   ] as const;
 
   return (

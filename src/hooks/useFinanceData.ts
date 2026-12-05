@@ -59,11 +59,23 @@ export interface FinanceTransaction {
   transfer_status: string | null;
   transfer_pattern_key: string | null;
   goal_id: string | null;
+  fixed_expense_id?: string | null;
+  trip_id?: string | null;
+  is_travel_spend?: boolean;
   is_refund?: boolean;
   is_reimbursable?: boolean;
   reimbursement_status?: 'pending' | 'reimbursed' | null;
   reimbursed_at?: string | null;
   reimbursement_payout_id?: string | null;
+  external_transaction_id?: string | null;
+  transaction_fingerprint?: string | null;
+  /** Client-enriched fields computed during fetchAll / deduplication (stripped before DB updates) */
+  base_amount?: number;
+  original_amount?: number;
+  original_base_amount?: number;
+  fixed_covered_amount?: number;
+  fixed_overage_amount?: number;
+  extra_fixed_bill_amount?: number;
   raw?: any;
 }
 
@@ -81,6 +93,8 @@ export interface FinanceGoal {
   assigned_amount: number;
   percent_allocation: number;
   color: string | null;
+  is_stash?: boolean;
+  is_emergency?: boolean;
   refill_when_spent?: boolean;
   is_archived?: boolean;
   archived_at?: string | null;
@@ -1384,14 +1398,22 @@ export function useFinanceDataState() {
     return true;
   };
 
-  const updateGoal = async (id: string, updates: Partial<FinanceGoal>) => {
-    const { error } = await supabase.from('finance_goals').update(updates).eq('id', id);
+  const updateGoal = async (id: string, updates: Partial<FinanceGoal>): Promise<boolean> => {
+    // Strip client-only / non-updatable fields so spreading a FinanceGoal never breaks Postgres
+    const cleanUpdates: Record<string, any> = { ...updates };
+    delete cleanUpdates.is_archived;
+    delete cleanUpdates.archived_at;
+    delete cleanUpdates.id;
+    delete cleanUpdates.user_id;
+    delete cleanUpdates.created_at;
+    const { error } = await supabase.from('finance_goals').update(cleanUpdates).eq('id', id);
     if (error) {
       console.error('[updateGoal] Error:', error);
       toast.error(`Update failed: ${error.message}`);
-      return;
+      return false;
     }
     await fetchAll();
+    return true;
   };
 
   const archiveGoal = async (
@@ -1403,6 +1425,10 @@ export function useFinanceDataState() {
     if (!existing) return false;
     if (archived && ((existing as any).is_stash || /stash/i.test(existing.name))) {
       toast.error('Savings Stash is a permanent core pot and cannot be archived');
+      return false;
+    }
+    if (archived && ((existing as any).is_emergency || /emergency/i.test(existing.name))) {
+      toast.error('Emergency Reserve is a permanent core pot and cannot be archived');
       return false;
     }
     const nextDescription = buildGoalDescriptionWithArchive(
@@ -1441,7 +1467,7 @@ export function useFinanceDataState() {
     if (updates.user_timezone) {
       localStorage.setItem('gvb_user_timezone', updates.user_timezone);
     }
-    const existing = settings || {};
+    const existing: Partial<FinanceSettings> = settings || {};
     const updated = {
       ...existing,
       ...updates,

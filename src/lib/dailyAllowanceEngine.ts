@@ -597,12 +597,14 @@ export function computeWeekAllowanceFromDays(params: {
 
     if (isTripDay) {
       tripDaysCount += 1;
-      holidaySavedLivingAllowance += dayEntry.totalDailyAllowance;
-    } else {
-      weeklyEssentialAllowance += dayEntry.baseDailyEssential;
-      weeklyBaseFunAllowance += dayEntry.baseDailyFun;
-      weeklyExtraIncomeDrip += dayEntry.extraDailyBoost;
     }
+
+    // Vacation days keep their full daily allowance inside Weekly Spending (never paused or hidden).
+    // While within your Trip Fund, weekly spending stays untouched and sweeps into Savings Stash
+    // once the week finishes; if your Trip Fund runs out while away, excess taps into this allowance.
+    weeklyEssentialAllowance += dayEntry.baseDailyEssential;
+    weeklyBaseFunAllowance += dayEntry.baseDailyFun;
+    weeklyExtraIncomeDrip += dayEntry.extraDailyBoost;
 
     for (const item of plan.extraIncomeItems) {
       if (dayOfMonth >= item.dayOfMonth) {
@@ -615,16 +617,16 @@ export function computeWeekAllowanceFromDays(params: {
       dateKey: dayEntry.dateKey,
       monthKey: plan.monthKey,
       isTripDay,
-      baseDailyEssential: isTripDay ? 0 : dayEntry.baseDailyEssential,
-      baseDailyFun: isTripDay ? 0 : dayEntry.baseDailyFun,
-      extraDailyBoost: isTripDay ? 0 : dayEntry.extraDailyBoost,
-      totalDailyAllowance: isTripDay ? 0 : dayEntry.totalDailyAllowance,
+      baseDailyEssential: dayEntry.baseDailyEssential,
+      baseDailyFun: dayEntry.baseDailyFun,
+      extraDailyBoost: dayEntry.extraDailyBoost,
+      totalDailyAllowance: dayEntry.totalDailyAllowance,
     });
 
     const existingSeg = segmentMap.get(plan.monthKey);
-    const segBaseCap = isTripDay ? 0 : dayEntry.baseDailyCap;
-    const segExtra = isTripDay ? 0 : dayEntry.extraDailyBoost;
-    const segTotal = isTripDay ? 0 : dayEntry.totalDailyAllowance;
+    const segBaseCap = dayEntry.baseDailyCap;
+    const segExtra = dayEntry.extraDailyBoost;
+    const segTotal = dayEntry.totalDailyAllowance;
     if (existingSeg) {
       existingSeg.daysCount += 1;
       existingSeg.baseCapSum += segBaseCap;
@@ -658,12 +660,7 @@ export function computeWeekAllowanceFromDays(params: {
     }
   }
   const weeklyVentureItems = Array.from(weeklyVentureMap.values());
-  const rawWeeklyVentureBoost = weeklyVentureItems.reduce((sum, item) => sum + item.amount, 0);
-  // If all 7 days are holiday days, Venture weekly pay sweeps to Stash along with paused living allowance
-  const weeklyVentureBoost = homeDaysCount > 0 ? rawWeeklyVentureBoost : 0;
-  if (homeDaysCount === 0 && rawWeeklyVentureBoost > 0) {
-    holidaySavedLivingAllowance += rawWeeklyVentureBoost;
-  }
+  const weeklyVentureBoost = weeklyVentureItems.reduce((sum, item) => sum + item.amount, 0);
 
   const segments: WeekMonthSegment[] = Array.from(segmentMap.values()).map(seg => ({
     monthKey: seg.monthKey,
@@ -722,6 +719,7 @@ export function computeMonthStashSweepSummary(params: {
   categories: FinanceCategory[];
   goals: FinanceGoal[];
   trips?: FinanceTrip[];
+  convertToBase?: (amount: number, currency: string) => number;
   today?: Date;
 }): MonthStashSweepSummary {
   const {
@@ -730,6 +728,7 @@ export function computeMonthStashSweepSummary(params: {
     categories,
     goals,
     trips = [],
+    convertToBase,
     today = new Date(),
   } = params;
 
@@ -772,7 +771,7 @@ export function computeMonthStashSweepSummary(params: {
     const isActiveWeek = format(grp.weekStart, 'yyyy-MM-dd') === format(currentWeekStart, 'yyyy-MM-dd');
 
     if (isPastClosedWeek) {
-      const weekSummary = computeWeekVariableSpend(transactions, categories, grp.weekStart, trips);
+      const weekSummary = computeWeekVariableSpend(transactions, categories, grp.weekStart, trips, goals, convertToBase);
       const closedRecord = stashMeta.closed_weeks?.[wkKey];
       const fractionOfWeekInMonth = grp.days.length / 7;
 
@@ -800,7 +799,7 @@ export function computeMonthStashSweepSummary(params: {
       });
     } else if (isActiveWeek) {
       activeAndFutureAllowanceInMonth += allowanceInMonth;
-      const weekSummary = computeWeekVariableSpend(transactions, categories, grp.weekStart, trips);
+      const weekSummary = computeWeekVariableSpend(transactions, categories, grp.weekStart, trips, goals, convertToBase);
       activeWeekSpentInMonth = grp.days.reduce((sum, d) => {
         const dayIdx = Math.min(6, Math.max(0, differenceInCalendarDays(d.date, grp.weekStart)));
         return sum + (weekSummary.daily[dayIdx]?.total || 0);

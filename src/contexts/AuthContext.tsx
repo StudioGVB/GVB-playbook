@@ -40,20 +40,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // If 30-day session window has expired after 30 days of inactivity, sign out
-    if (checkRememberSessionExpired()) {
-      clearRememberSession();
-      supabase.auth.signOut().then(() => {
-        setSession(null);
-        setUser(null);
-        setLoading(false);
-      });
-      return;
-    }
+    let mounted = true;
 
-    // Set up auth state listener BEFORE checking session
+    // Set up auth state listener FIRST so signing back in always updates context
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (_event, session) => {
+        if (!mounted) return;
         if (session) {
           touchRememberSession(); // Rolling 30 days on active usage
         }
@@ -63,17 +55,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     );
 
-    // Check for existing session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session) {
-        touchRememberSession();
-      }
-      setSession(session);
-      setUser(session?.user ?? null);
-      setLoading(false);
-    });
+    // If 30-day session window has expired after 30 days of inactivity, sign out cleanly
+    if (checkRememberSessionExpired()) {
+      clearRememberSession();
+      supabase.auth.signOut()
+        .catch((err) => console.error('Auto sign-out error:', err))
+        .finally(() => {
+          if (!mounted) return;
+          setSession(null);
+          setUser(null);
+          setLoading(false);
+        });
+    } else {
+      // Check for existing session
+      supabase.auth.getSession()
+        .then(({ data: { session } }) => {
+          if (!mounted) return;
+          if (session) {
+            touchRememberSession();
+          }
+          setSession(session);
+          setUser(session?.user ?? null);
+        })
+        .catch((err) => console.error('Auth getSession error:', err))
+        .finally(() => {
+          if (mounted) setLoading(false);
+        });
+    }
 
-    return () => subscription.unsubscribe();
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
   }, []);
 
   const sendOtpCode = async (email: string) => {

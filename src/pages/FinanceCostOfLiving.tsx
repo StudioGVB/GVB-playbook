@@ -265,9 +265,10 @@ export default function FinanceCostOfLiving() {
 
   const handleAdd = async () => {
     const amt = parseFloat(form.amount);
-    if (!form.name.trim() || !amt || amt <= 0) return;
-    const dueDay = form.due_day ? Math.min(31, Math.max(1, parseInt(form.due_day))) : null;
-    await fx.add({
+    if (!form.name.trim() || isNaN(amt) || amt <= 0) return;
+    const parsedDue = parseInt(form.due_day, 10);
+    const dueDay = form.due_day && !isNaN(parsedDue) ? Math.min(31, Math.max(1, parsedDue)) : null;
+    const ok = await fx.add({
       name: form.name.trim(),
       amount: amt,
       frequency: form.frequency,
@@ -275,6 +276,7 @@ export default function FinanceCostOfLiving() {
       due_day: dueDay,
       paid_externally: form.paid_externally,
     });
+    if (!ok) return;
     setForm({ name: '', amount: '', frequency: 'monthly', currency: baseCurrency, due_day: '', paid_externally: false });
     setAddOpen(false);
   };
@@ -294,8 +296,9 @@ export default function FinanceCostOfLiving() {
   const saveEdit = async () => {
     if (!editingId) return;
     const amt = parseFloat(editForm.amount);
-    if (!editForm.name.trim() || !amt) { setEditingId(null); return; }
-    const dueDay = editForm.due_day ? Math.min(31, Math.max(1, parseInt(editForm.due_day))) : null;
+    if (!editForm.name.trim() || isNaN(amt) || amt <= 0) { setEditingId(null); return; }
+    const parsedDue = parseInt(editForm.due_day, 10);
+    const dueDay = editForm.due_day && !isNaN(parsedDue) ? Math.min(31, Math.max(1, parsedDue)) : null;
     await fx.update(editingId, {
       name: editForm.name.trim(),
       amount: amt,

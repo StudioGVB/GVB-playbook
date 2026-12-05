@@ -44,30 +44,32 @@ export function useWeeklyBoostsState() {
 
   useEffect(() => { fetchBoosts(); }, [fetchBoosts]);
 
-  const addBoost = async (goalId: string, amount: number, note?: string, weekStart?: string) => {
-    if (!user) return;
+  const addBoost = async (goalId: string, amount: number, note?: string, weekStart?: string, silent = false): Promise<boolean> => {
+    if (!user) return false;
+    const liveWeekStart = weekStart || format(startOfWeek(new Date(), { weekStartsOn: 1 }), 'yyyy-MM-dd');
     const { error } = await supabase
       .from('finance_weekly_boosts' as any)
       .insert({
         user_id: user.id,
         goal_id: goalId,
         amount,
-        week_start: weekStart || currentWeekStart,
+        week_start: liveWeekStart,
         note: note || null,
       } as any);
     if (error) {
       toast.error('Failed to save weekly budget adjustment');
-      return;
+      return false;
     }
-    if (amount >= 0) {
-      toast.success(`Added boost of ${amount} for this week`);
+    if (!silent && amount >= 0) {
+      toast.success(`Added boost of £${amount.toFixed(2)} for this week`);
     }
     await fetchBoosts();
+    return true;
   };
 
   const addBoostBatch = async (
     items: { goalId: string; amount: number; weekStart: string; note?: string }[]
-  ) => {
+  ): Promise<boolean> => {
     if (!user || items.length === 0) return false;
     const rows = items.map(item => ({
       user_id: user.id,
@@ -87,16 +89,17 @@ export function useWeeklyBoostsState() {
     return true;
   };
 
-  const removeBoost = async (id: string) => {
+  const removeBoost = async (id: string): Promise<boolean> => {
     const { error } = await supabase
       .from('finance_weekly_boosts' as any)
       .delete()
       .eq('id', id);
     if (error) {
       toast.error('Failed to remove adjustment');
-      return;
+      return false;
     }
     await fetchBoosts();
+    return true;
   };
 
   const totalBoostThisWeek = boosts

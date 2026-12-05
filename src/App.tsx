@@ -20,20 +20,14 @@ import CoverLetters from "./pages/CoverLetters";
 import NotFound from "./pages/NotFound";
 import FinanceSalarySnapshot from "./pages/FinanceSalarySnapshot";
 import FinanceBudget from "./pages/FinanceBudget";
-import FinanceCanIBuyPage from "./pages/FinanceCanIBuy";
 import FinancePoolsPage from "./pages/FinancePools";
-
 import FinanceTransactionsPage from "./pages/FinanceTransactions";
 import FinanceTransfersPage from "./pages/FinanceTransfers";
 import FinanceAccountsPage from "./pages/FinanceAccounts";
-
-
-import FinanceHistoryPage from "./pages/FinanceHistory";
 import FinanceMonthlyPage from "./pages/FinanceMonthly";
 import FinanceYearlyPage from "./pages/FinanceYearly";
 import FinanceTravelPage from "./pages/FinanceTravel";
 import TravelOverview from "./pages/TravelOverview";
-import FinanceCostOfLivingPage from "./pages/FinanceCostOfLiving";
 import FinanceIncomePage from "./pages/FinanceIncome";
 import FinanceBalanceSheetPage from "./pages/FinanceBalanceSheet";
 import Meals from "./pages/Meals";

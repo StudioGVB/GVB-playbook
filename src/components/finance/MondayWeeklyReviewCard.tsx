@@ -89,6 +89,8 @@ export function MondayWeeklyReviewCard({ finance, assumptions, trips = [], force
       finance.categories || [],
       lastWeekStart,
       trips,
+      finance.goals || [],
+      finance.convertToBase,
     );
 
     const weeklyFunBudget = closedRecord

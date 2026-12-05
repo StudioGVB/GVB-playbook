@@ -160,33 +160,36 @@ export function useFixedExpensesState() {
 
   useEffect(() => { fetch(); }, [fetch]);
 
-  const add = async (expense: { name: string; amount: number; frequency: string; currency?: string; notes?: string; due_day?: number | null; auto_pay?: boolean; paid_externally?: boolean; effective_from?: string | null; effective_to?: string | null }) => {
-    if (!user) return;
+  const add = async (expense: { name: string; amount: number; frequency: string; currency?: string; notes?: string; due_day?: number | null; auto_pay?: boolean; paid_externally?: boolean; effective_from?: string | null; effective_to?: string | null }): Promise<boolean> => {
+    if (!user) return false;
     const { error } = await supabase
       .from('finance_fixed_expenses' as any)
       .insert({ ...expense, user_id: user.id } as any);
-    if (error) { toast.error('Failed to add expense'); return; }
+    if (error) { toast.error('Failed to add expense'); return false; }
     toast.success('Fixed expense added');
-    fetch();
+    await fetch();
+    return true;
   };
 
-  const update = async (id: string, updates: Partial<Pick<FixedExpense, 'name' | 'amount' | 'frequency' | 'currency' | 'notes' | 'due_day' | 'auto_pay' | 'paid_externally' | 'effective_from' | 'effective_to'>>) => {
+  const update = async (id: string, updates: Partial<Pick<FixedExpense, 'name' | 'amount' | 'frequency' | 'currency' | 'notes' | 'due_day' | 'auto_pay' | 'paid_externally' | 'effective_from' | 'effective_to'>>): Promise<boolean> => {
     const { error } = await supabase
       .from('finance_fixed_expenses' as any)
       .update({ ...updates, updated_at: new Date().toISOString() } as any)
       .eq('id', id);
-    if (error) { toast.error('Failed to update'); return; }
-    fetch();
+    if (error) { toast.error('Failed to update'); return false; }
+    await fetch();
+    return true;
   };
 
-  const remove = async (id: string) => {
+  const remove = async (id: string): Promise<boolean> => {
     const { error } = await supabase
       .from('finance_fixed_expenses' as any)
       .delete()
       .eq('id', id);
-    if (error) { toast.error('Failed to delete'); return; }
+    if (error) { toast.error('Failed to delete'); return false; }
     toast.success('Expense removed');
-    fetch();
+    await fetch();
+    return true;
   };
 
   const today = new Date().toISOString().slice(0, 10);

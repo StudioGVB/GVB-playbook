@@ -1,4 +1,5 @@
-import { FinanceTransaction, FinanceCategory, FixedExpense, FinanceAccount, FinanceSettings } from '@/types/finance';
+import type { FinanceTransaction, FinanceCategory, FinanceAccount, FinanceSettings } from '@/hooks/useFinanceData';
+import type { FixedExpense } from '@/hooks/useFixedExpenses';
 
 export interface CurrencyConverter {
   (amount: number, fromCurrency: string): number;

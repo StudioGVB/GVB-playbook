@@ -278,6 +278,7 @@ export default function PurchaseTimingEvaluator({
 
   const handleSaveToWishlist = () => {
     if (!itemTitle || parsedAmount <= 0) return;
+    const safeStatus: WishlistItem['status'] = evaluation.status === 'neutral' ? 'wait' : evaluation.status;
     const newItem: WishlistItem = {
       id: Date.now().toString(),
       title: itemTitle,
@@ -285,7 +286,7 @@ export default function PurchaseTimingEvaluator({
       category,
       targetDate: format(evaluation.targetDate, 'yyyy-MM-dd'),
       weeksToWait: evaluation.weeksToWait,
-      status: evaluation.status,
+      status: safeStatus,
       createdAt: new Date().toISOString(),
     };
     saveWishlist([newItem, ...wishlist.filter(w => w.title !== itemTitle)]);

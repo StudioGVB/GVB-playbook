@@ -36,7 +36,10 @@ export function useJobApplications() {
   const [loading, setLoading] = useState(true);
 
   const fetchApplications = useCallback(async () => {
-    if (!user) return;
+    if (!user) {
+      setLoading(false);
+      return;
+    }
     const { data, error } = await supabase
       .from('job_applications' as any)
       .select('*')
@@ -75,54 +78,59 @@ export function useJobApplications() {
     onDelta: (text: string) => void,
     onDone: () => void,
   ): Promise<string> => {
-    const session = await supabase.auth.getSession();
-    const token = session.data.session?.access_token || SUPABASE_PUBLISHABLE_KEY;
-    const resp = await fetch(`${SUPABASE_URL}/functions/v1/${functionName}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify(body),
-    });
-
-    if (!resp.ok) {
-      const err = await resp.json().catch(() => ({ error: 'Request failed' }));
-      toast({ title: 'Error', description: err.error || 'Request failed', variant: 'destructive' });
-      onDone();
-      return '';
-    }
-
-    if (!resp.body) { onDone(); return ''; }
-
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
     let full = '';
+    try {
+      const session = await supabase.auth.getSession();
+      const token = session.data.session?.access_token || SUPABASE_PUBLISHABLE_KEY;
+      const resp = await fetch(`${SUPABASE_URL}/functions/v1/${functionName}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(body),
+      });
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-
-      let idx: number;
-      while ((idx = buffer.indexOf('\n')) !== -1) {
-        let line = buffer.slice(0, idx);
-        buffer = buffer.slice(idx + 1);
-        if (line.endsWith('\r')) line = line.slice(0, -1);
-        if (!line.startsWith('data: ')) continue;
-        const json = line.slice(6).trim();
-        if (json === '[DONE]') break;
-        try {
-          const parsed = JSON.parse(json);
-          const content = parsed.choices?.[0]?.delta?.content;
-          if (content) { full += content; onDelta(content); }
-        } catch { /* partial json */ }
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({ error: 'Request failed' }));
+        toast({ title: 'Error', description: err.error || 'Request failed', variant: 'destructive' });
+        return '';
       }
-    }
 
-    onDone();
-    return full;
+      if (!resp.body) return '';
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        let idx: number;
+        while ((idx = buffer.indexOf('\n')) !== -1) {
+          let line = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + 1);
+          if (line.endsWith('\r')) line = line.slice(0, -1);
+          if (!line.startsWith('data: ')) continue;
+          const json = line.slice(6).trim();
+          if (json === '[DONE]') break;
+          try {
+            const parsed = JSON.parse(json);
+            const content = parsed.choices?.[0]?.delta?.content;
+            if (content) { full += content; onDelta(content); }
+          } catch { /* partial json */ }
+        }
+      }
+      return full;
+    } catch (err: any) {
+      console.error(`[streamFromFunction:${functionName}]`, err);
+      toast({ title: 'Connection error', description: err?.message || 'Request interrupted. Please try again.', variant: 'destructive' });
+      return full;
+    } finally {
+      onDone();
+    }
   };
 
   const analyzeMatch = async (

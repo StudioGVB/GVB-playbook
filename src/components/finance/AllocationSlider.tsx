@@ -39,16 +39,17 @@ export default function AllocationSlider({
     [allocatable],
   );
   const minPcts = useMemo<number[]>(
-    () => allocatable.map((_, i) => (i === emergencyIdx ? 20 : 0)),
-    [allocatable, emergencyIdx],
+    () => allocatable.map((_, i) => (i === emergencyIdx ? emergencyMinPct : 0)),
+    [allocatable, emergencyIdx, emergencyMinPct],
   );
 
   const buildDefault = (): number[] => {
     if (allocatable.length === 0) return [];
-    const base = allocatable.map((_, i) => (i === emergencyIdx ? 20 : 0));
+    const base: number[] = allocatable.map((_, i) => (i === emergencyIdx ? emergencyMinPct : 0));
     const nonEmergencyCount = allocatable.length - (emergencyIdx >= 0 ? 1 : 0);
     if (nonEmergencyCount > 0) {
-      const per = 80 / nonEmergencyCount;
+      const remainingPool = emergencyIdx >= 0 ? Math.max(0, 100 - emergencyMinPct) : 100;
+      const per = remainingPool / nonEmergencyCount;
       allocatable.forEach((_, i) => { if (i !== emergencyIdx) base[i] = per; });
     } else if (emergencyIdx >= 0) {
       base[emergencyIdx] = 100;

@@ -90,7 +90,7 @@ export default function Tasks() {
         case 'week':
           return isAfter(deadline, today) && isBefore(deadline, weekEnd);
         case 'later':
-          return isAfter(deadline, weekEnd) || !task.deadline;
+          return !isBefore(deadline, weekEnd) || !task.deadline;
         default:
           return true;
       }
