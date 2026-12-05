@@ -1225,6 +1225,10 @@ export default function FinanceBudget() {
               )
             ) : isOverBudget ? (
               <>No stress at all — your Savings Stash automatically covers this <span className="font-semibold text-amber-700 tabular-nums">{fmt(overAmount)}</span> so your goals stay on track.</>
+            ) : snapshot.isTravelWeek && snapshot.travelPoolRemaining > 0 && tripExcessSpentThisWeek <= 0 ? (
+              <>
+                On standby while you're away — your <span className="font-semibold text-sky-600">Trip Fund</span> covers daily trip spend. Anything untouched sweeps to <span className="font-semibold text-emerald-600">Savings Stash</span> Sunday night.
+              </>
             ) : (
               <>
                 You can spend{' '}
@@ -1606,6 +1610,7 @@ export default function FinanceBudget() {
             {dailySpendingStacked.map((day, i) => {
               const isToday = isCurrentWeek && i === dayOfWeek - 1;
               const isFuture = isCurrentWeek && i >= dayOfWeek;
+              const isTripDay = Boolean(snapshot.weekAllowancePlan?.days?.[i]?.isTripDay);
               const livingTotal = day.essential + day.fun;
               const poolDay = dailyPoolStacked[i] || { trip: 0, pot: 0, total: 0, entries: [] };
               const hasPoolSpend = poolDay.total > 0;
@@ -1618,6 +1623,7 @@ export default function FinanceBudget() {
               const isSelected = selectedDayIndex === i;
 
               const tooltipParts = [`Click to view transactions for ${DAY_LABELS[i]}`];
+              if (isTripDay) tooltipParts.push('Holiday day (Trip Fund primary)');
               if (livingTotal > 0) tooltipParts.push(`Weekly budget: ${fmt(livingTotal)}`);
               if (poolDay.trip > 0) tooltipParts.push(`Trip pool: ${fmt(poolDay.trip)} (excluded)`);
               if (poolDay.pot > 0) tooltipParts.push(`Savings pot: ${fmt(poolDay.pot)} (excluded)`);
@@ -1708,8 +1714,8 @@ export default function FinanceBudget() {
                       </>
                     )}
                   </div>
-                  <span className={`text-[9px] font-medium ${isToday ? 'text-primary font-bold' : 'text-muted-foreground'}`}>
-                    {DAY_LABELS[i]}
+                  <span className={`text-[9px] font-medium inline-flex items-center gap-0.5 ${isToday ? 'text-primary font-bold' : isTripDay ? 'text-sky-600 font-semibold' : 'text-muted-foreground'}`}>
+                    {DAY_LABELS[i]}{isTripDay && <span className="text-[8px] leading-none">✈</span>}
                   </span>
                 </div>
               );

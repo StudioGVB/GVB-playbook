@@ -756,4 +756,138 @@ export function computeTripOverspendByTxId(params: {
   return result;
 }
 
+export type TripPacingTone = 'celebrate' | 'good' | 'neutral' | 'caution' | 'warn' | 'danger';
+
+export interface TripPacingAdvice {
+  tone: TripPacingTone;
+  badge: string;
+  headline: string;
+  message: string;
+}
+
+/**
+ * Generates dynamic, plain-English trip pacing advice ("Go crazy!" vs "Slow down")
+ * based on remaining Trip Fund balance, elapsed vs remaining days, and active weekly backup allowance.
+ */
+export function computeTripPacingAdvice(params: {
+  stats: TripPoolStats;
+  weeklyBackupRemaining?: number;
+  fmt: (n: number) => string;
+}): TripPacingAdvice | null {
+  const { stats, weeklyBackupRemaining = 0, fmt } = params;
+
+  if (!stats.hasLinkedPool || stats.totalFundedBudget <= 0) {
+    return null;
+  }
+
+  const daysRemaining = Math.max(1, stats.daysRemaining);
+  const daysLeftAfterToday = Math.max(0, stats.daysLeftAfterToday);
+  const dailyEven = Math.max(0, stats.dailyBudgetEven);
+  const dailyToday = Math.max(0, stats.dailyBudgetForToday);
+  const remainingNow = stats.poolRemaining;
+  const remainingPerDayNow = remainingNow > 0 ? remainingNow / daysRemaining : 0;
+
+  // 1. Trip Fund exhausted -> excess tapping into weekly allowance
+  if (remainingNow <= 0) {
+    const overAmt = Math.max(0, stats.overspentAmount);
+    if (weeklyBackupRemaining > 0.01) {
+      const backupPerDay = weeklyBackupRemaining / daysRemaining;
+      return {
+        tone: 'danger',
+        badge: 'Backup Active',
+        headline: `Trip Fund empty — ${fmt(overAmt)} over`,
+        message: `Extra spend is now drawing from this week's allowance (${fmt(weeklyBackupRemaining)} left${daysRemaining > 1 ? `, ~${fmt(backupPerDay)}/day for ${daysRemaining}d` : ''}). Slow down if you want to sweep the rest to Stash.`,
+      };
+    }
+    return {
+      tone: 'danger',
+      badge: 'Over Budget',
+      headline: `Trip Fund & weekly backup used up`,
+      message: `You're ${fmt(overAmt)} past your trip fund and have used this week's allowance — slow down now, as extra spend will pull from Savings Stash.`,
+    };
+  }
+
+  // 2. Final day of the trip with money left
+  if (daysLeftAfterToday === 0) {
+    if (remainingNow >= Math.max(25, dailyEven * 1.25)) {
+      return {
+        tone: 'celebrate',
+        badge: 'Final Day Splurge',
+        headline: `Go crazy — ${fmt(remainingNow)} left for your last day!`,
+        message: `You crushed your trip budget with ${fmt(remainingNow)} still sitting in your pot (vs ${fmt(dailyEven)}/day planned). Treat yourself to a big dinner or gifts — anything unused stays saved.`,
+      };
+    }
+    return {
+      tone: 'good',
+      badge: 'Final Day',
+      headline: `Final day — ${fmt(remainingNow)} left to enjoy`,
+      message: `You paced this trip well! You have ${fmt(remainingNow)} left to spend today before heading home.`,
+    };
+  }
+
+  // Compare against schedule:
+  // - aheadAmount: how much over the even end-of-today schedule she is (positive = spending fast)
+  // - bankedSurplus: how much extra she banked before today started (avoids false "Go crazy!" on Day 1 morning)
+  const idealEndOfToday = (stats.dayIndex / Math.max(1, stats.totalDays)) * Math.max(0, stats.groundBudget);
+  const aheadAmount = Math.round((stats.onTripSpent - idealEndOfToday) * 100) / 100;
+
+  const expectedAtStartOfToday = (daysRemaining / Math.max(1, stats.totalDays)) * Math.max(0, stats.groundBudget);
+  const startOfTodayPool = remainingNow + Math.max(0, stats.spentToday);
+  const bankedSurplus = Math.round((startOfTodayPool - expectedAtStartOfToday) * 100) / 100;
+  const paceRatio = dailyEven > 0 ? remainingPerDayNow / dailyEven : 1;
+
+  // 3. Spending significantly ahead of schedule -> Slow down!
+  if (aheadAmount > Math.max(15, dailyEven * 0.6) || (dailyEven > 0 && paceRatio < 0.72)) {
+    const aheadText = aheadAmount > 1 ? `${fmt(aheadAmount)} ahead of schedule` : `burning fast`;
+    return {
+      tone: 'warn',
+      badge: 'Slow Down',
+      headline: `Slow down — you're ${aheadText}`,
+      message: `You're averaging ${fmt(stats.dailyBurnRate)}/day vs your ${fmt(dailyEven)}/day target. Aim for ${fmt(remainingPerDayNow)}/day across your remaining ${daysRemaining} days to hit your trip goal.`,
+    };
+  }
+
+  // 4. Moderately ahead of pace -> Ease off slightly
+  if (aheadAmount > Math.max(8, dailyEven * 0.2) || (dailyEven > 0 && paceRatio < 0.88)) {
+    return {
+      tone: 'caution',
+      badge: 'Ease Off',
+      headline: `Slightly ahead — ${fmt(Math.max(0, aheadAmount))} over pace`,
+      message: `You have ${fmt(remainingNow)} left for ${daysRemaining} days. Keep it around ${fmt(remainingPerDayNow)}/day (down from ${fmt(dailyEven)}/day) to finish right on target.`,
+    };
+  }
+
+  // 5. Big surplus banked (from Day 2 onwards) -> Go crazy!
+  if (
+    stats.dayIndex >= 2 &&
+    (bankedSurplus >= Math.max(25, dailyEven * 0.45) || (dailyEven > 0 && dailyToday / dailyEven >= 1.25)) &&
+    remainingPerDayNow >= dailyEven * 1.15
+  ) {
+    return {
+      tone: 'celebrate',
+      badge: 'Go Crazy!',
+      headline: `Go crazy — you're ${fmt(Math.max(0, bankedSurplus))} under schedule!`,
+      message: `You've got ${fmt(remainingNow)} left for just ${daysRemaining} days — that's ${fmt(remainingPerDayNow)}/day (up from your ${fmt(dailyEven)}/day target). Treat yourself!`,
+    };
+  }
+
+  // 6. Comfortably under schedule (from Day 2 onwards)
+  if (stats.dayIndex >= 2 && bankedSurplus >= Math.max(10, dailyEven * 0.15) && remainingPerDayNow >= dailyEven * 1.05) {
+    return {
+      tone: 'good',
+      badge: 'Ahead of Goal',
+      headline: `Plenty of room — ${fmt(bankedSurplus)} saved vs plan`,
+      message: `You're pacing nicely with ${fmt(remainingNow)} left for ${daysRemaining} days (~${fmt(remainingPerDayNow)}/day). Room for an extra treat or nice dinner!`,
+    };
+  }
+
+  // 7. Right on track
+  return {
+    tone: 'neutral',
+    badge: 'On Track',
+    headline: `Right on pace · ${fmt(remainingPerDayNow)}/day left`,
+    message: `You have ${fmt(remainingNow)} left across ${daysRemaining} day${daysRemaining === 1 ? '' : 's'} — right in line with your ${fmt(dailyEven)}/day plan.`,
+  };
+}
+
 

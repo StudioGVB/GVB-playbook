@@ -30,15 +30,24 @@ import {
   X,
   TrendingDown,
   TrendingUp,
+  Wallet,
+  Sparkles,
+  Flame,
+  Gauge,
 } from 'lucide-react';
-import { format, isSameDay } from 'date-fns';
+import { format, isSameDay, startOfWeek } from 'date-fns';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import type { FinanceTrip } from '@/hooks/useFinanceTrips';
 import { useFinanceData, type FinanceTransaction, type FinanceGoal, type FinanceCategory } from '@/hooks/useFinanceData';
 import { useFinanceTrips } from '@/hooks/useFinanceTrips';
+import { useFinanceAssumptions } from '@/hooks/useFinanceAssumptions';
+import { useFixedExpenses } from '@/hooks/useFixedExpenses';
+import { useWeeklyBoosts } from '@/hooks/useWeeklyBoosts';
+import { useWeekTypes } from '@/hooks/useWeekTypes';
 import { formatCurrency } from '@/lib/financeUtils';
-import { computeTripPoolStats, parseLocalDateOnly } from '@/lib/tripEngine';
+import { computePolicySnapshot, computeWeekVariableSpend } from '@/lib/policyEngine';
+import { computeTripPoolStats, computeTripPacingAdvice, parseLocalDateOnly } from '@/lib/tripEngine';
 import { TripCategoryBreakdown } from '@/components/finance/TripCategoryBreakdown';
 import { LogTripExpenseDialog } from '@/components/finance/LogTripExpenseDialog';
 import { TripTransactionsList } from '@/components/finance/TripTransactionsList';
@@ -63,6 +72,10 @@ export function TravelHome({
   const navigate = useNavigate();
   const finance = useFinanceData();
   const { trips } = useFinanceTrips();
+  const { assumptions } = useFinanceAssumptions();
+  const { monthlyTotalInternal: fixedExpensesMonthly, monthlyTotal: fixedExpensesMonthlyAll } = useFixedExpenses();
+  const { totalBoostThisWeek } = useWeeklyBoosts();
+  const { weekTypeMap: wtMap } = useWeekTypes();
   const effectiveCurrency = currency || finance.settings?.base_currency || 'GBP';
   const fmt = (n: number) => formatCurrency(n, effectiveCurrency);
 
@@ -88,6 +101,72 @@ export function TravelHome({
         convertToBase: finance.convertToBase,
       }),
     [trip, goal, transactions, trips, finance.convertToBase],
+  );
+
+  // Live Weekly Spending Allowance (stays on standby while away; backs up trip excess if Trip Fund runs out)
+  const weeklyAllowanceInfo = useMemo(() => {
+    if (!assumptions) return null;
+    const now = new Date();
+    const weekStart = startOfWeek(now, { weekStartsOn: 1 });
+    try {
+      const snap = computePolicySnapshot(
+        assumptions,
+        finance.accounts,
+        transactions,
+        categories.length > 0 ? categories : finance.categories,
+        finance.goals,
+        finance.convertToBase,
+        fixedExpensesMonthly,
+        totalBoostThisWeek,
+        typeof wtMap === 'function' ? wtMap() : wtMap,
+        trips,
+        fixedExpensesMonthlyAll,
+        now,
+      );
+      const weekSpend = computeWeekVariableSpend(
+        transactions,
+        categories.length > 0 ? categories : finance.categories,
+        weekStart,
+        trips,
+        finance.goals,
+        finance.convertToBase,
+      );
+      const totalBudget = Math.round((snap.weeklyEssentialBudget + snap.weeklyFunBudget) * 100) / 100;
+      const totalSpent = Math.round(weekSpend.totalSpent * 100) / 100;
+      const remaining = Math.round((totalBudget - totalSpent) * 100) / 100;
+      return {
+        totalBudget,
+        totalSpent,
+        remaining,
+        tripExcessSpent: weekSpend.tripExcessSpent,
+        pctUsed: totalBudget > 0 ? Math.min(100, Math.max(0, (totalSpent / totalBudget) * 100)) : 0,
+      };
+    } catch {
+      return null;
+    }
+  }, [
+    assumptions,
+    finance.accounts,
+    transactions,
+    categories,
+    finance.categories,
+    finance.goals,
+    finance.convertToBase,
+    fixedExpensesMonthly,
+    fixedExpensesMonthlyAll,
+    totalBoostThisWeek,
+    wtMap,
+    trips,
+  ]);
+
+  const pacingAdvice = useMemo(
+    () =>
+      computeTripPacingAdvice({
+        stats,
+        weeklyBackupRemaining: Math.max(0, weeklyAllowanceInfo?.remaining ?? 0),
+        fmt,
+      }),
+    [stats, weeklyAllowanceInfo?.remaining, effectiveCurrency],
   );
 
   const stashGoal = useMemo(
@@ -293,10 +372,18 @@ export function TravelHome({
             <>
               <div className="flex items-baseline gap-2 flex-wrap">
                 <span className="text-4xl sm:text-5xl font-black tabular-nums tracking-tight leading-none">
-                  {isTodayOver ? `−${fmt(Math.abs(stats.todayLeft))}` : fmt(stats.todayLeft)}
+                  {isPoolOver && weeklyAllowanceInfo && weeklyAllowanceInfo.remaining > 0
+                    ? fmt(weeklyAllowanceInfo.remaining)
+                    : isTodayOver
+                      ? `−${fmt(Math.abs(stats.todayLeft))}`
+                      : fmt(stats.todayLeft)}
                 </span>
                 <span className="text-xs sm:text-sm font-semibold text-white/85">
-                  {isTodayOver ? 'over today’s pace' : 'left for today'}
+                  {isPoolOver && weeklyAllowanceInfo && weeklyAllowanceInfo.remaining > 0
+                    ? 'weekly backup left'
+                    : isTodayOver
+                      ? 'over today’s pace'
+                      : 'left for today'}
                 </span>
               </div>
 
@@ -305,12 +392,30 @@ export function TravelHome({
                 <div className="h-2 w-full rounded-full bg-white/25 overflow-hidden">
                   <div
                     className="h-full rounded-full bg-white transition-all duration-300"
-                    style={{ width: `${Math.min(100, Math.max(0, stats.todayPctUsed))}%` }}
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        Math.max(
+                          0,
+                          isPoolOver && weeklyAllowanceInfo
+                            ? weeklyAllowanceInfo.pctUsed
+                            : stats.todayPctUsed,
+                        ),
+                      )}%`,
+                    }}
                   />
                 </div>
                 <div className="flex items-center justify-between text-[11px] sm:text-xs text-white/85 font-medium tabular-nums gap-2">
                   <span>
-                    Spent <strong className="text-white">{fmt(stats.spentToday)}</strong> of {fmt(stats.dailyBudgetForToday)}
+                    {isPoolOver && weeklyAllowanceInfo && weeklyAllowanceInfo.remaining > 0 ? (
+                      <>
+                        Trip Fund empty · <strong className="text-white">{fmt(stats.overspentAmount)}</strong> excess tapping weekly allowance
+                      </>
+                    ) : (
+                      <>
+                        Spent <strong className="text-white">{fmt(stats.spentToday)}</strong> of {fmt(stats.dailyBudgetForToday)}
+                      </>
+                    )}
                   </span>
                   <span className="shrink-0">
                     {isPoolOver ? `−${fmt(stats.overspentAmount)} pool` : `${fmt(stats.poolRemaining)} left`}
@@ -377,6 +482,76 @@ export function TravelHome({
           </div>
         </div>
       </div>
+
+      {/* ═══ TRIP PACING ADVISOR (SLOW DOWN vs GO CRAZY) ═══ */}
+      {pacingAdvice && (() => {
+        const toneStyles = {
+          celebrate: {
+            wrapper: 'border-fuchsia-200/90 bg-gradient-to-r from-fuchsia-50/90 via-pink-50/80 to-emerald-50/70',
+            iconBg: 'bg-fuchsia-500/15 text-fuchsia-600',
+            badge: 'bg-fuchsia-600 text-white',
+            title: 'text-slate-900',
+            Icon: Sparkles,
+          },
+          good: {
+            wrapper: 'border-emerald-200/90 bg-emerald-50/80',
+            iconBg: 'bg-emerald-500/15 text-emerald-700',
+            badge: 'bg-emerald-600 text-white',
+            title: 'text-emerald-950',
+            Icon: TrendingDown,
+          },
+          neutral: {
+            wrapper: 'border-sky-200/90 bg-sky-50/75',
+            iconBg: 'bg-sky-500/15 text-sky-700',
+            badge: 'bg-sky-600 text-white',
+            title: 'text-slate-900',
+            Icon: Gauge,
+          },
+          caution: {
+            wrapper: 'border-amber-200/90 bg-amber-50/80',
+            iconBg: 'bg-amber-500/15 text-amber-700',
+            badge: 'bg-amber-500 text-white',
+            title: 'text-amber-950',
+            Icon: Flame,
+          },
+          warn: {
+            wrapper: 'border-orange-300/90 bg-orange-50/85',
+            iconBg: 'bg-orange-500/15 text-orange-700',
+            badge: 'bg-orange-600 text-white',
+            title: 'text-orange-950',
+            Icon: AlertTriangle,
+          },
+          danger: {
+            wrapper: 'border-rose-300/90 bg-rose-50/85',
+            iconBg: 'bg-rose-500/15 text-rose-700',
+            badge: 'bg-rose-600 text-white',
+            title: 'text-rose-950',
+            Icon: AlertTriangle,
+          },
+        }[pacingAdvice.tone];
+        const ToneIcon = toneStyles.Icon;
+
+        return (
+          <div className={`rounded-2xl border p-3.5 sm:p-4 shadow-2xs flex items-start gap-3 ${toneStyles.wrapper}`}>
+            <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${toneStyles.iconBg}`}>
+              <ToneIcon className="w-4 h-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0 ${toneStyles.badge}`}>
+                  {pacingAdvice.badge}
+                </span>
+                <p className={`text-xs sm:text-sm font-extrabold leading-snug ${toneStyles.title}`}>
+                  {pacingAdvice.headline}
+                </p>
+              </div>
+              <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
+                {pacingAdvice.message}
+              </p>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ═══ ROW 2: 4 COMPACT BENTO KPI CARDS (MATCHES FINANCEDASHBOARD) ═══ */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
@@ -497,6 +672,69 @@ export function TravelHome({
           </div>
         </div>
       </div>
+
+      {/* ═══ WEEKLY SPENDING ALLOWANCE (STANDBY / BACKUP) ═══ */}
+      {weeklyAllowanceInfo && weeklyAllowanceInfo.totalBudget > 0 && (() => {
+        const isBackupActive = isPoolOver || weeklyAllowanceInfo.tripExcessSpent > 0;
+        const isBackupExhausted = weeklyAllowanceInfo.remaining < 0;
+        return (
+          <div
+            className={`rounded-2xl border p-3.5 sm:p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+              isBackupActive
+                ? 'border-amber-300/90 bg-amber-50/75 dark:bg-amber-950/30'
+                : 'border-slate-200/90 bg-slate-50/70 dark:bg-card'
+            }`}
+          >
+            <div className="flex items-start sm:items-center gap-3 min-w-0">
+              <div
+                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                  isBackupActive
+                    ? 'bg-amber-500/15 text-amber-700'
+                    : 'bg-slate-200/70 text-slate-600'
+                }`}
+              >
+                <Wallet className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-foreground tabular-nums">
+                    {isBackupExhausted
+                      ? `−${fmt(Math.abs(weeklyAllowanceInfo.remaining))} over`
+                      : fmt(weeklyAllowanceInfo.remaining)}
+                  </span>
+                  <span className="text-xs font-semibold text-slate-500 truncate">
+                    {isBackupActive
+                      ? `left of ${fmt(weeklyAllowanceInfo.totalBudget)} weekly allowance`
+                      : `weekly allowance${weeklyAllowanceInfo.totalSpent > 0 ? ` (${fmt(weeklyAllowanceInfo.totalSpent)} used)` : ''}`}
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0 ${
+                      isBackupActive
+                        ? 'bg-amber-500 text-white'
+                        : 'bg-slate-200/80 text-slate-600'
+                    }`}
+                  >
+                    {isBackupActive ? 'Backup Active' : 'On Standby'}
+                  </span>
+                </div>
+                <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 leading-snug">
+                  {isBackupActive
+                    ? `Trip Fund empty — ${weeklyAllowanceInfo.tripExcessSpent > 0 ? `${fmt(weeklyAllowanceInfo.tripExcessSpent)} excess this week is` : 'extra trip spend is'} drawing from here. Anything left sweeps to Savings Stash Sunday night.`
+                    : `Not used day-to-day while away · Sweeps to Savings Stash Sunday night if untouched (backs you up if Trip Fund runs out).`}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/finance/budget')}
+              className="h-8 px-3 rounded-xl bg-white dark:bg-card border border-slate-200/90 text-[11px] sm:text-xs font-bold text-slate-700 hover:text-slate-900 hover:bg-slate-50 inline-flex items-center justify-center gap-1 shrink-0 transition-colors cursor-pointer"
+            >
+              <span>Weekly Budget</span>
+              <ArrowRight className="w-3 h-3" />
+            </button>
+          </div>
+        );
+      })()}
 
       {/* ═══ ROW 3: DAILY BURN BREAKDOWN (TAP A DAY TO FILTER) ═══ */}
       <Card className="rounded-2xl border-slate-200/90 bg-white dark:bg-card shadow-2xs">
