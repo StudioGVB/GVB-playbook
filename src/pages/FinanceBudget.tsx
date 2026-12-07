@@ -449,66 +449,24 @@ export default function FinanceBudget() {
       meta.last_settled_week === prevWeekKey &&
       meta.settled_version === SETTLE_VERSION;
 
-    // If last week was already settled under the current SETTLE_VERSION, lock to its original totalBudget!
+    // If last week was already settled under the current SETTLE_VERSION, lock to its original budget fields!
     // Never recompute last week's budget dynamically from live cash or today's debt.
-    const totalBudget = (closedPrev && isCurrentVersionSettled)
+    const isReSettle = Boolean(closedPrev && isCurrentVersionSettled);
+    const totalBudget = isReSettle && closedPrev
       ? closedPrev.totalBudget
       : (prevWeekSnapshot.weeklyEssentialBudget + prevWeekSnapshot.weeklyFunBudget);
     const totalSpent = Math.round((prevEssentialSpent + prevFunSpent) * 100) / 100;
     const netDifference = Math.round((totalBudget - totalSpent) * 100) / 100;
 
-    // If last week was already settled under the current SETTLE_VERSION:
-    if (closedPrev && isCurrentVersionSettled) {
+    // Fast-exit if last week is already settled under the current version and spending has not changed
+    if (isReSettle && closedPrev) {
       const spendingDiff = Math.round((totalSpent - closedPrev.totalSpent) * 100) / 100;
-      if (Math.abs(spendingDiff) <= 0.02) {
-        // Spending is identical: no transactions were changed/recategorized.
+      if (Math.abs(spendingDiff) <= 0.02 && assumptions.last_debt_week === thisWeekKey) {
+        // Spending is identical: no transactions synced late or were recategorized.
         // Return immediately with ZERO mutations — prevents refresh jumps!
         settleRef.current = `${prevWeekKey}_stable`;
         return;
       }
-
-      // Gabriella recategorized or changed transactions from last week!
-      // Adjust Stash by the net difference change and update closed_weeks.
-      const netDelta = Math.round((netDifference - closedPrev.netDifference) * 100) / 100;
-      const settleKey = `${prevWeekKey}_re_${totalSpent.toFixed(2)}`;
-      if (settleRef.current === settleKey) return;
-
-      const doReSettle = async () => {
-        settleRef.current = settleKey;
-        const currentStashBal = stashGoal?.assigned_amount || 0;
-        const nextStashAmount = Math.max(0, Math.round((currentStashBal + netDelta) * 100) / 100);
-
-        const newMeta: CoverMeta = {
-          ...meta,
-          last_settled_stash_delta: netDifference >= 0 ? netDifference : 0,
-          closed_weeks: {
-            ...(meta.closed_weeks || {}),
-            [prevWeekKey]: {
-              ...closedPrev,
-              essentialSpent: Math.round(prevEssentialSpent * 100) / 100,
-              funSpent: Math.round(prevFunSpent * 100) / 100,
-              totalSpent,
-              netDifference,
-            },
-          },
-        };
-
-        if (stashGoal) {
-          await finance.updateGoal(stashGoal.id, {
-            assigned_amount: nextStashAmount,
-            is_stash: true,
-            description: JSON.stringify(newMeta),
-          } as any);
-        }
-
-        toast.info(
-          `Updated last week's settlement: ${netDelta >= 0 ? '+' : ''}${fmt(netDelta)} to Savings Stash from recategorized transactions`,
-          { duration: 6000 }
-        );
-      };
-
-      doReSettle();
-      return;
     }
 
     const localKey = `stash_settled_v${SETTLE_VERSION}_${prevWeekKey}`;
@@ -517,12 +475,10 @@ export default function FinanceBudget() {
       isCurrentVersionSettled &&
       assumptions.last_debt_week === thisWeekKey &&
       closedPrev !== undefined &&
-      Math.abs((closedPrev.netDifference ?? 0) - netDifference) <= 0.02 &&
-      (netDifference >= 0
-        ? Math.abs((meta.last_settled_stash_delta ?? 0) - netDifference) <= 0.02
-        : Math.abs((meta.last_cover?.overspend ?? 0) - Math.abs(netDifference)) <= 0.02);
+      Math.abs((closedPrev.totalSpent ?? 0) - totalSpent) <= 0.02 &&
+      Math.abs((closedPrev.netDifference ?? 0) - netDifference) <= 0.02;
 
-    const settleKey = `${prevWeekKey}_v${SETTLE_VERSION}_${netDifference.toFixed(2)}`;
+    const settleKey = `${prevWeekKey}_v${SETTLE_VERSION}_${totalSpent.toFixed(2)}_${netDifference.toFixed(2)}`;
     if (settleRef.current === settleKey) return;
     if (deltaMatches) {
       settleRef.current = settleKey;
@@ -534,23 +490,29 @@ export default function FinanceBudget() {
 
     const doSettle = async () => {
       settleRef.current = settleKey;
-      let stashDelta = 0;
       let newBorrowed = { ...(meta.borrowed || {}) };
       let steps: CoverStep[] = [];
       let carryDebt = 0;
       const potDeltas: Record<string, number> = {};
 
-      // If prevWeekKey was previously settled (e.g. under an older version or transaction set),
-      // reverse its previous stash/pot adjustments before applying the true settlement.
+      // 1. Reverse any previous settlement effects for prevWeekKey (Stash delta + pot borrows/repays)
+      //    so late transactions or recategorizations re-evaluate cleanly with ZERO hallucinated money.
+      let prevRecordedStashDelta = 0;
       if (meta.last_settled_week === prevWeekKey) {
         if (typeof meta.last_settled_stash_delta === 'number') {
-          stashDelta -= meta.last_settled_stash_delta;
+          prevRecordedStashDelta = meta.last_settled_stash_delta;
+          // Legacy guard: older re-settle code wrote 0 when overspent instead of negative stash step
+          if (prevRecordedStashDelta === 0 && meta.last_cover?.week === prevWeekKey) {
+            const legacyStashTaken = meta.last_cover.steps?.find(s => s.source === 'stash')?.amount || 0;
+            if (legacyStashTaken > 0) prevRecordedStashDelta = -legacyStashTaken;
+          }
+        } else if (meta.last_cover?.week === prevWeekKey) {
+          prevRecordedStashDelta = -(meta.last_cover.steps?.find(s => s.source === 'stash')?.amount || 0);
         }
+
         if (meta.last_cover?.week === prevWeekKey && Array.isArray(meta.last_cover.steps)) {
           for (const prevStep of meta.last_cover.steps) {
-            if (prevStep.source === 'stash' && typeof meta.last_settled_stash_delta !== 'number') {
-              stashDelta += prevStep.amount;
-            } else if (prevStep.source === 'pot' && prevStep.goalId) {
+            if (prevStep.source === 'pot' && prevStep.goalId) {
               potDeltas[prevStep.goalId] = (potDeltas[prevStep.goalId] || 0) + prevStep.amount;
               newBorrowed[prevStep.goalId] = Math.max(0, Math.round(((newBorrowed[prevStep.goalId] || 0) - prevStep.amount) * 100) / 100);
               if (newBorrowed[prevStep.goalId] <= 0) delete newBorrowed[prevStep.goalId];
@@ -562,68 +524,73 @@ export default function FinanceBudget() {
         }
       }
 
-      let recordedStashDelta = 0;
-      const prevStashTaken = (meta.last_settled_week === prevWeekKey && meta.last_cover?.week === prevWeekKey)
-        ? (meta.last_cover.steps?.find(s => s.source === 'stash')?.amount || 0)
+      const currentStashBase = stashGoal
+        ? Math.round(finance.convertToBase(stashGoal.assigned_amount || 0, stashGoal.currency || baseCurrency) * 100) / 100
         : 0;
-      const currentStashBal = Math.max(0, (stashGoal?.assigned_amount || 0) + prevStashTaken);
+      // Unclamped pre-settle balance preserves exact conservation of money even if user manually withdrew from Stash
+      const rawPreSettleStashBase = Math.round((currentStashBase - prevRecordedStashDelta) * 100) / 100;
+      let nextStashBase = currentStashBase;
 
-      if (netDifference > 0) {
-        // UNDERSPENT: 100% of weekly underspend sweeps straight into Savings Stash
-        stashDelta += netDifference;
-        recordedStashDelta = netDifference;
-      } else if (netDifference < 0) {
-        // Ensure stash funds actually present are available to cover the overspend
-        // If a previous settle run already took from stash for this week, restore it to find pre-settle balance
+      const buildRestoredGoalsBase = () =>
+        finance.goals.map(g => {
+          const baseBal = finance.convertToBase(g.assigned_amount || 0, g.currency || baseCurrency);
+          const restoredBase = potDeltas[g.id] ? Math.max(0, baseBal + potDeltas[g.id]) : baseBal;
+          return { ...g, assigned_amount: Math.round(restoredBase * 100) / 100 };
+        });
+
+      const runCoverPlan = (overspendBase: number, availableStashBase: number) => {
         const restoredStash = stashGoal
-          ? { ...stashGoal, assigned_amount: currentStashBal }
+          ? { ...stashGoal, assigned_amount: availableStashBase }
           : null;
-        const restoredGoals = finance.goals.map(g =>
-          potDeltas[g.id]
-            ? { ...g, assigned_amount: Math.max(0, (g.assigned_amount || 0) + potDeltas[g.id]) }
-            : g
-        );
-        // OVERSPENT: Stash -> next week (capped) -> pots lowest priority first -> leftover debt
         const plan = planOverspendCover({
-          overspend: Math.abs(netDifference),
+          overspend: overspendBase,
           stash: (restoredStash as any) || null,
           nextWeekFun: snapshot.baseWeeklyFun,
-          goals: restoredGoals as any,
+          goals: buildRestoredGoalsBase() as any,
           trips: trips as any,
           meta: { ...meta, borrowed: newBorrowed },
           now: new Date(),
         });
         steps = plan.steps;
         carryDebt = plan.nextWeekDeduction + plan.leftoverDebt;
+        let stashTaken = 0;
         for (const s of plan.steps) {
           if (s.source === 'stash') {
-            stashDelta -= s.amount;
-            recordedStashDelta -= s.amount;
+            stashTaken += s.amount;
           }
           if (s.source === 'pot' && s.goalId) {
             potDeltas[s.goalId] = (potDeltas[s.goalId] || 0) - s.amount;
             newBorrowed[s.goalId] = Math.round(((newBorrowed[s.goalId] || 0) + s.amount) * 100) / 100;
           }
         }
-      }
+        nextStashBase = Math.max(0, Math.round((availableStashBase - stashTaken) * 100) / 100);
+      };
 
-      // Apply pot changes (convert GBP base delta to each pot's native currency)
-      for (const [goalId, delta] of Object.entries(potDeltas)) {
-        if (Math.abs(delta) < 0.01) continue;
-        const g = finance.goals.find(x => x.id === goalId);
-        if (g) {
-          const nativeDelta = toGoalNative(delta, g.currency);
-          await finance.updateGoal(goalId, {
-            assigned_amount: Math.max(0, Math.round(((g.assigned_amount || 0) + nativeDelta) * 100) / 100),
-          } as any);
+      if (netDifference >= 0) {
+        // UNDERSPENT: 100% of weekly underspend sweeps straight into Savings Stash.
+        const desiredStashBase = Math.round((rawPreSettleStashBase + netDifference) * 100) / 100;
+        if (desiredStashBase >= 0) {
+          nextStashBase = desiredStashBase;
+        } else {
+          // User already spent/moved more from Stash than the reduced underspend left behind;
+          // pull Stash to £0 and cover the exact remaining shortfall via normal cover plan (zero phantom money).
+          runCoverPlan(Math.abs(desiredStashBase), 0);
         }
+      } else {
+        // OVERSPENT: Stash -> next week (capped) -> pots lowest priority first -> leftover debt.
+        // If user already spent part of a reversed sweep (rawPreSettleStashBase < 0), include that shortfall.
+        const effectiveOverspend = Math.round((Math.abs(netDifference) + Math.max(0, -rawPreSettleStashBase)) * 100) / 100;
+        const availablePreSettleStash = Math.max(0, rawPreSettleStashBase);
+        runCoverPlan(effectiveOverspend, availablePreSettleStash);
       }
 
-      // Calculate post-settle Stash balance
-      const stashTaken = steps.find(s => s.source === 'stash')?.amount || 0;
-      let nextStashAmount = netDifference < 0
-        ? Math.max(0, Math.round((currentStashBal - stashTaken) * 100) / 100)
-        : Math.max(0, Math.round(((stashGoal?.assigned_amount || 0) + stashDelta) * 100) / 100);
+      // Exact cumulative net change applied to Stash by this week's settlement (conservation-of-money invariant)
+      const actualStashChangeBase = Math.round((nextStashBase - currentStashBase) * 100) / 100;
+      const recordedStashDelta = Math.round((prevRecordedStashDelta + actualStashChangeBase) * 100) / 100;
+
+      const nextStashAmountNative = stashGoal
+        ? Math.max(0, toGoalNative(nextStashBase, stashGoal.currency || baseCurrency))
+        : Math.max(0, nextStashBase);
 
       // Keep all unspent weekly savings in Savings Stash across month boundaries
       // so Gabriella has 100% manual control to allocate Stash towards future weekly boosts or savings pots.
@@ -642,9 +609,15 @@ export default function FinanceBudget() {
         closed_weeks: {
           ...(meta.closed_weeks || {}),
           [prevWeekKey]: {
-            essentialBudget: Math.round(prevWeekSnapshot.weeklyEssentialBudget * 100) / 100,
-            baseFunBudget: Math.round((prevWeekSnapshot.weeklyFunBudget - prevWeekBoost) * 100) / 100,
-            boost: Math.round(prevWeekBoost * 100) / 100,
+            essentialBudget: isReSettle && closedPrev
+              ? closedPrev.essentialBudget
+              : Math.round(prevWeekSnapshot.weeklyEssentialBudget * 100) / 100,
+            baseFunBudget: isReSettle && closedPrev
+              ? closedPrev.baseFunBudget
+              : Math.round((prevWeekSnapshot.weeklyFunBudget - prevWeekBoost) * 100) / 100,
+            boost: isReSettle && closedPrev
+              ? closedPrev.boost
+              : Math.round(prevWeekBoost * 100) / 100,
             totalBudget: Math.round(totalBudget * 100) / 100,
             essentialSpent: Math.round(prevEssentialSpent * 100) / 100,
             funSpent: Math.round(prevFunSpent * 100) / 100,
@@ -653,21 +626,21 @@ export default function FinanceBudget() {
           },
         },
         borrowed: newBorrowed,
-        last_cover: netDifference < 0
-          ? { week: prevWeekKey, overspend: Math.abs(netDifference), steps, leftoverDebt: carryDebt }
+        last_cover: steps.length > 0 || carryDebt > 0.01
+          ? { week: prevWeekKey, overspend: Math.abs(Math.min(0, netDifference)), steps, leftoverDebt: carryDebt }
           : null,
       };
       let stashSaved = false;
       if (stashGoal) {
         stashSaved = await finance.updateGoal(stashGoal.id, {
-          assigned_amount: nextStashAmount,
+          assigned_amount: nextStashAmountNative,
           is_stash: true,
           description: JSON.stringify(newMeta),
         } as any);
       } else {
         const createdStash = await finance.addGoal({
           name: 'Savings Stash', target_amount: 9999, currency: baseCurrency, priority: 3,
-          safety_mode: 'balanced', assigned_amount: nextStashAmount, color: '#10b981', is_stash: true,
+          safety_mode: 'balanced', assigned_amount: nextStashAmountNative, color: '#10b981', is_stash: true,
           description: JSON.stringify(newMeta),
         } as any);
         stashSaved = Boolean(createdStash);
@@ -678,10 +651,24 @@ export default function FinanceBudget() {
         return;
       }
 
+      // Apply pot changes only after Stash ledger succeeded (prevents desync on network failure)
+      for (const [goalId, delta] of Object.entries(potDeltas)) {
+        if (Math.abs(delta) < 0.01) continue;
+        const g = finance.goals.find(x => x.id === goalId);
+        if (g) {
+          const nativeDelta = toGoalNative(delta, g.currency);
+          await finance.updateGoal(goalId, {
+            assigned_amount: Math.max(0, Math.round(((g.assigned_amount || 0) + nativeDelta) * 100) / 100),
+          } as any);
+        }
+      }
+
+      const prevCarryDebt = assumptions.last_debt_week === thisWeekKey ? (assumptions.carry_forward_debt || 0) : 0;
+
       // Debt for this week (engine only uses stored debt once a settle has run for this week)
       await updateAssumptions({ carry_forward_debt: carryDebt, last_debt_week: thisWeekKey }, true);
 
-      // Summary toast — only show when settling this week for the first time, never on repeat page loads
+      // Summary toast
       const isPrevTravelWeek = Boolean(getTripInWeek(prevWeekStart, trips));
       if (isFirstSettleForWeek) {
         if (netDifference < 0) {
@@ -694,6 +681,25 @@ export default function FinanceBudget() {
           } else {
             toast.success(`Underspent ${fmt(netDifference)} last week → ${fmt(netDifference)} added to Savings Stash 💰`);
           }
+        }
+      } else if (isReSettle) {
+        const parts: string[] = [];
+        if (Math.abs(actualStashChangeBase) >= 0.01) {
+          parts.push(`${actualStashChangeBase >= 0 ? '+' : '−'}${fmt(Math.abs(actualStashChangeBase))} Savings Stash`);
+        }
+        for (const [goalId, delta] of Object.entries(potDeltas)) {
+          if (Math.abs(delta) < 0.01) continue;
+          const g = finance.goals.find(x => x.id === goalId);
+          parts.push(`${delta >= 0 ? '+' : '−'}${fmt(Math.abs(delta))} ${g?.name || 'Pot'}`);
+        }
+        const carryDiff = Math.round((carryDebt - prevCarryDebt) * 100) / 100;
+        if (carryDebt > 0.01 && Math.abs(carryDiff) >= 0.01) {
+          parts.push(`${fmt(carryDebt)} carried to this week`);
+        } else if (prevCarryDebt > 0.01 && carryDebt <= 0.01) {
+          parts.push('cleared carried debt');
+        }
+        if (parts.length > 0) {
+          toast.info(`Updated last week's wrap-up: ${parts.join(' · ')}`, { duration: 7000 });
         }
       }
 
