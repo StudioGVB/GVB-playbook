@@ -15,6 +15,7 @@ import { useFinanceTrips } from '@/hooks/useFinanceTrips';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatCurrency } from '@/lib/financeUtils';
+import { deduplicateTransactions } from '@/lib/deduplication';
 import { startOfWeek, endOfWeek, eachWeekOfInterval, subWeeks, format } from 'date-fns';
 import { CalendarIcon, ChevronDown, ChevronUp, X } from 'lucide-react';
 import { DateRange } from 'react-day-picker';
@@ -72,6 +73,11 @@ export default function FinanceHistory() {
 
   const wtMap = useMemo(() => weekTypeMap(), [weekTypeMap]);
 
+  const dedupedTransactions = useMemo(
+    () => deduplicateTransactions(finance.transactions).cleaned,
+    [finance.transactions],
+  );
+
   const weeks = useMemo(() => {
     const now = new Date();
     const currentWeekStart = startOfWeek(now, { weekStartsOn: 1 });
@@ -92,7 +98,7 @@ export default function FinanceHistory() {
 
       // Unified variable spend calculation (matches Weekly Budget & Home)
       const spendSummary = computeWeekVariableSpend(
-        finance.transactions,
+        dedupedTransactions,
         finance.categories,
         ws,
         trips,
@@ -123,7 +129,7 @@ export default function FinanceHistory() {
         const weekSnapshot = computePolicySnapshot(
           assumptions,
           finance.accounts,
-          finance.transactions,
+          dedupedTransactions,
           finance.categories,
           finance.goals,
           finance.convertToBase,

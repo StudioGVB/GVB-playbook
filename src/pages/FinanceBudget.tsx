@@ -13,6 +13,7 @@ import { computePolicySnapshot, computeActualSpendingIncome, computeWeekVariable
 import { isTxInAnyTripSpend, computePoolAndTripSpendInRange, computeTripPoolStats, type PoolFundedSummaryItem } from '@/lib/tripEngine';
 import { deduplicateTransactions } from '@/lib/deduplication';
 import { parseCoverMeta, planOverspendCover, planUnderspendRepay, type CoverMeta, type CoverStep } from '@/lib/overspendCover';
+import { isGoalArchived } from '@/lib/goalArchive';
 import { formatCurrency, baseAmt, parseUkDate } from '@/lib/financeUtils';
 import { getForeignCurrencyDisplay } from '@/lib/fxRates';
 import { subDays, startOfDay, startOfWeek, endOfWeek, endOfMonth, addMonths, differenceInDays, format, addWeeks, subWeeks, isSameWeek, addDays } from 'date-fns';
@@ -1330,12 +1331,33 @@ export default function FinanceBudget() {
                 </span>
               </div>
 
-              {/* Line 2: Weekly Venture Advisory (added directly to this week) */}
+              {/* Line 2: Weekly Venture Advisory (from prior Thursday, funding this full week) */}
               {snapshot.weekAllowancePlan.weeklyVentureBoost > 0.01 && (
                 <div className="flex items-center justify-between text-sky-700 font-semibold">
-                  <span>+ Weekly Venture Advisory</span>
+                  <span className="truncate pr-2">
+                    + Weekly Venture Advisory
+                    {snapshot.weekAllowancePlan.weeklyVentureItems.length === 1 &&
+                      snapshot.weekAllowancePlan.weeklyVentureItems[0].postedDate <
+                        snapshot.weekAllowancePlan.weekStart && (
+                        <span className="font-normal text-sky-600/80 ml-1">
+                          (from {format(snapshot.weekAllowancePlan.weeklyVentureItems[0].postedDate, 'EEE d MMM')})
+                        </span>
+                      )}
+                  </span>
                   <span className="tabular-nums shrink-0">
                     +{fmt(snapshot.weekAllowancePlan.weeklyVentureBoost)}
+                  </span>
+                </div>
+              )}
+
+              {/* Note if a Venture deposit landed this week and is queued for next week's budget */}
+              {snapshot.weekAllowancePlan.queuedVentureForNextWeek > 0.01 && (
+                <div className="flex items-center justify-between text-slate-400 text-[10px] font-medium">
+                  <span className="truncate pr-2">
+                    → Venture landed (queued for next week)
+                  </span>
+                  <span className="tabular-nums shrink-0">
+                    +{fmt(snapshot.weekAllowancePlan.queuedVentureForNextWeek)} Mon
                   </span>
                 </div>
               )}
@@ -2526,7 +2548,7 @@ function BoostDialog({ goals, fmt, onAddBoost }: {
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
 
-  const goalsWithFunds = goals.filter(g => g.assigned_amount > 0);
+  const goalsWithFunds = goals.filter(g => !isGoalArchived(g) && g.assigned_amount > 0);
 
   const handleSubmit = async () => {
     const amt = parseFloat(amount);

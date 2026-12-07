@@ -4,6 +4,7 @@ import { startOfWeek, endOfWeek, differenceInDays } from 'date-fns';
 import { PolicySnapshot } from '@/lib/policyEngine';
 import type { FinanceGoal } from '@/hooks/useFinanceData';
 import { formatCurrency } from '@/lib/financeUtils';
+import { isGoalArchived } from '@/lib/goalArchive';
 
 interface Props {
   snapshot: PolicySnapshot;
@@ -84,12 +85,13 @@ export default function DangerAlerts({ snapshot, goals, baseCurrency, monthlyInc
       });
     }
 
-    // 4. Goals at risk (Evaluated against true cashflow model capacity, not obsolete percent slider)
-    const atRiskGoals = goals.filter(goal => {
+    // 4. Goals at risk (Evaluated against true cashflow model capacity, excluding archived goals)
+    const activeGoals = goals.filter(g => !isGoalArchived(g));
+    const atRiskGoals = activeGoals.filter(goal => {
       if ((goal as any).is_stash || (goal as any).is_emergency || goal.name.toLowerCase().includes('stash') || goal.name.toLowerCase().includes('emergency')) return false;
       if (!goal.deadline) return false;
       const deadlineDate = new Date(goal.deadline);
-      if (deadlineDate <= now) return false;
+      if (isNaN(deadlineDate.getTime()) || deadlineDate <= now) return false;
       const remaining = Math.max(0, (goal.target_amount || 0) - (goal.assigned_amount || 0));
       if (remaining <= 0.01) return false;
       const weeksUntilDeadline = Math.max(1, differenceInDays(deadlineDate, now) / 7);
@@ -109,12 +111,12 @@ export default function DangerAlerts({ snapshot, goals, baseCurrency, monthlyInc
         status: 'warning',
         icon: Target,
       });
-    } else if (goals.length > 0) {
+    } else if (activeGoals.length > 0) {
       result.push({
         id: 'goals',
         label: 'Goals Health',
         value: 'On track',
-        subtext: `${goals.length} goal${goals.length > 1 ? 's' : ''} fully funded on schedule ✓`,
+        subtext: `${activeGoals.length} goal${activeGoals.length > 1 ? 's' : ''} fully funded on schedule ✓`,
         status: 'healthy',
         icon: Target,
       });

@@ -115,15 +115,29 @@ export function BulkReconcileDialog({ tripId, tripName, tripStart, tripEnd, trig
   const [rows, setRows] = useState<ParsedRow[]>([]);
   const [saving, setSaving] = useState(false);
 
-  const baseCurrency = settings?.base_currency || 'AUD';
+  const baseCurrency = settings?.base_currency || 'GBP';
   const fallbackYear = useMemo(() => {
-    if (tripStart) return new Date(tripStart).getFullYear();
-    if (tripEnd) return new Date(tripEnd).getFullYear();
+    if (tripStart) {
+      const d = new Date(tripStart);
+      if (isValid(d)) return d.getFullYear();
+    }
+    if (tripEnd) {
+      const d = new Date(tripEnd);
+      if (isValid(d)) return d.getFullYear();
+    }
     return new Date().getFullYear();
   }, [tripStart, tripEnd]);
 
-  const validRows = rows.filter(r => !r.error && r.date && r.amount);
-  const totalAmount = validRows.reduce((s, r) => s + parseFloat(r.amount || '0'), 0);
+  const isRowValid = (r: ParsedRow) => {
+    if (r.error || !r.date || !r.amount) return false;
+    const amt = parseFloat(r.amount);
+    if (!isFinite(amt) || amt <= 0) return false;
+    const dt = new Date(r.date + 'T12:00:00');
+    return isValid(dt);
+  };
+
+  const validRows = rows.filter(isRowValid);
+  const totalAmount = validRows.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
 
   const handleParse = () => {
     const parsed = parseBulkText(rawText, fallbackYear);
@@ -136,8 +150,16 @@ export function BulkReconcileDialog({ tripId, tripName, tripStart, tripEnd, trig
     setRows(rows.map((r, i) => {
       if (i !== idx) return r;
       const next = { ...r, ...patch };
-      // Re-validate
-      if (next.date && next.amount && parseFloat(next.amount) > 0) next.error = undefined;
+      // Re-validate both date and amount so edits can't leak NaN or Invalid Date
+      const amt = parseFloat(next.amount);
+      const dt = next.date ? new Date(next.date + 'T12:00:00') : null;
+      if (!next.date || !dt || !isValid(dt)) {
+        next.error = 'Date not recognised';
+      } else if (!isFinite(amt) || amt <= 0) {
+        next.error = 'Amount must be > 0';
+      } else {
+        next.error = undefined;
+      }
       return next;
     }));
   };
@@ -156,7 +178,7 @@ export function BulkReconcileDialog({ tripId, tripName, tripStart, tripEnd, trig
         account_id: accountId,
         amount: -Math.abs(parseFloat(r.amount)),
         description: r.description || `Trip expense — ${tripName}`,
-        posted_at: new Date(r.date + 'T12:00:00').toISOString(),
+        posted_at: new Date(r.date + 'T12:00:00Z').toISOString(),
         currency: baseCurrency,
         trip_id: tripId,
         is_travel_spend: true,

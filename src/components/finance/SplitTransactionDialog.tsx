@@ -19,9 +19,9 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Scissors, Plus, Trash2, CheckCircle2, AlertCircle, RotateCcw, ArrowRight } from 'lucide-react';
-import { formatCurrency } from '@/lib/financeUtils';
+import { formatCurrency, formatUkDate } from '@/lib/financeUtils';
+import { isGoalArchived } from '@/lib/goalArchive';
 import type { FinanceTransaction, FinanceGoal, FinanceCategory } from '@/hooks/useFinanceData';
-import { format } from 'date-fns';
 
 export interface SplitItem {
   id: string;
@@ -60,6 +60,8 @@ export default function SplitTransactionDialog({
   const [splits, setSplits] = useState<SplitItem[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const activeGoals = useMemo(() => goals.filter(g => !isGoalArchived(g)), [goals]);
+
   const totalAbsAmount = useMemo(() => {
     if (!transaction) return 0;
     return Math.abs(Number(transaction.amount) || 0);
@@ -87,9 +89,9 @@ export default function SplitTransactionDialog({
       );
     } else {
       // Default: 2 splits.
-      // Part 1: First goal if available or round number.
+      // Part 1: First active goal if available or round number.
       // Part 2: Remaining amount for weekly budget.
-      const firstGoal = goals.find(g => (g as any).is_stash !== true && !/stash|emergency/i.test(g.name)) || goals[0];
+      const firstGoal = activeGoals.find(g => (g as any).is_stash !== true && !/stash|emergency/i.test(g.name)) || activeGoals[0];
       const part1Amount = Math.min(100, Math.round(totalAbsAmount * 0.67 * 100) / 100);
       const part2Amount = Math.max(0, Math.round((totalAbsAmount - part1Amount) * 100) / 100);
 
@@ -110,7 +112,7 @@ export default function SplitTransactionDialog({
         },
       ]);
     }
-  }, [open, transaction, isAlreadySplit, existingSplits, goals, totalAbsAmount]);
+  }, [open, transaction, isAlreadySplit, existingSplits, activeGoals, totalAbsAmount]);
 
   // Sum of split amounts
   const currentTotal = useMemo(() => {
@@ -225,7 +227,7 @@ export default function SplitTransactionDialog({
             </span>
           </div>
           <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-            <span>{transaction.posted_at ? format(new Date(transaction.posted_at), 'MMM d, yyyy') : 'Recent'}</span>
+            <span>{transaction.posted_at ? formatUkDate(transaction.posted_at, 'MMM d, yyyy') : 'Recent'}</span>
             <span>Total to allocate</span>
           </div>
         </div>
@@ -323,7 +325,7 @@ export default function SplitTransactionDialog({
                         <SelectItem value="__weekly__">
                           <span className="font-semibold text-slate-900">Weekly Budget (Fun / Living)</span>
                         </SelectItem>
-                        {goals.map(g => (
+                        {activeGoals.map(g => (
                           <SelectItem key={g.id} value={g.id}>
                             <div className="flex items-center gap-1.5">
                               {g.color && (

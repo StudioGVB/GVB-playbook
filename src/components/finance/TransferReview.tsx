@@ -3,8 +3,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { ArrowRight, Check, X, Loader2, ArrowLeftRight, Sparkles } from 'lucide-react';
-import { formatCurrency } from '@/lib/financeUtils';
-import { format } from 'date-fns';
+import { formatCurrency, formatUkDate } from '@/lib/financeUtils';
 import { toast } from 'sonner';
 import { supabase, SUPABASE_URL } from '@/integrations/supabase/client';
 import type { useFinanceData } from '@/hooks/useFinanceData';
@@ -84,8 +83,14 @@ export default function TransferReview({ finance }: Props) {
 
   const handleScan = async () => {
     setScanning(true);
-    await matchTransfers();
-    setScanning(false);
+    try {
+      await matchTransfers();
+    } catch (err) {
+      console.error('Transfer scan error:', err);
+      toast.error('Transfer scan failed');
+    } finally {
+      setScanning(false);
+    }
   };
 
   return (
@@ -129,7 +134,7 @@ export default function TransferReview({ finance }: Props) {
                       <span className="text-xs text-muted-foreground">{getAccountName(outTx.account_id)}</span>
                     </div>
                     <p className="text-sm font-medium truncate">{outTx.description}</p>
-                    <p className="text-xs text-muted-foreground">{format(new Date(outTx.posted_at), 'dd MMM yyyy')}</p>
+                    <p className="text-xs text-muted-foreground">{formatUkDate(outTx.posted_at, 'dd MMM yyyy')}</p>
                     <p className="text-sm font-semibold mt-1">{formatCurrency(outTx.amount, outTx.currency)}</p>
                   </div>
 
@@ -157,7 +162,7 @@ export default function TransferReview({ finance }: Props) {
                       <span className="text-xs text-muted-foreground">{getAccountName(inTx!.account_id)}</span>
                     </div>
                     <p className="text-sm font-medium truncate">{inTx!.description}</p>
-                    <p className="text-xs text-muted-foreground">{format(new Date(inTx!.posted_at), 'dd MMM yyyy')}</p>
+                    <p className="text-xs text-muted-foreground">{formatUkDate(inTx!.posted_at, 'dd MMM yyyy')}</p>
                     <p className="text-sm font-semibold text-[hsl(var(--success))] mt-1">{formatCurrency(inTx!.amount, inTx!.currency)}</p>
                   </div>
 

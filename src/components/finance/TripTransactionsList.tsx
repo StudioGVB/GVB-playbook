@@ -130,13 +130,35 @@ export function TripTransactionsList({
       .slice(0, 40);
   }, [linkDialogOpen, allTransactions, tripTransactions, linkSearch]);
 
+  const safeRawObj = (raw: any): Record<string, any> => {
+    if (!raw) return {};
+    if (typeof raw === 'string') {
+      try {
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' ? { ...parsed } : {};
+      } catch {
+        return {};
+      }
+    }
+    return typeof raw === 'object' ? { ...raw } : {};
+  };
+
   const handleExcludeFromTrip = async (tx: FinanceTransaction) => {
     setBusyTxId(tx.id);
     try {
       const prevGoalId = (tx as any).goal_id as string | null | undefined;
       const wasSettledToTripGoal = Boolean(goal && trip.goal_id && prevGoalId === trip.goal_id);
 
-      // If this transaction was already permanently deducted from the linked trip goal, refund it back to the pot
+      const nextRaw = { ...safeRawObj(tx.raw), exclude_from_trip: true };
+      const txOk = await finance.updateTransaction(tx.id, {
+        trip_id: null,
+        is_travel_spend: false,
+        ...(wasSettledToTripGoal ? { goal_id: null } : {}),
+        raw: nextRaw,
+      } as any);
+      if (!txOk) return;
+
+      // Only refund the trip pot AFTER the transaction has been cleanly unlinked in DB
       if (wasSettledToTripGoal && goal) {
         const netBase = tripTxNetBase(tx);
         const oneInBase = finance.convertToBase(1, goal.currency || baseCurrency) || 1;
@@ -146,13 +168,6 @@ export function TripTransactionsList({
         } as any);
       }
 
-      const nextRaw = { ...((tx.raw as any) || {}), exclude_from_trip: true };
-      await finance.updateTransaction(tx.id, {
-        trip_id: null,
-        is_travel_spend: false,
-        ...(wasSettledToTripGoal ? { goal_id: null } : {}),
-        raw: nextRaw,
-      } as any);
       toast.success(`Excluded "${tx.description}" from ${trip.name}`);
     } finally {
       setBusyTxId(null);
@@ -162,14 +177,15 @@ export function TripTransactionsList({
   const handleAttachToTrip = async (tx: FinanceTransaction) => {
     setBusyTxId(tx.id);
     try {
-      const nextRaw = { ...((tx.raw as any) || {}) };
+      const nextRaw = safeRawObj(tx.raw);
       delete nextRaw.exclude_from_trip;
 
-      await finance.updateTransaction(tx.id, {
+      const txOk = await finance.updateTransaction(tx.id, {
         trip_id: trip.id,
         is_travel_spend: true,
         raw: nextRaw,
       } as any);
+      if (!txOk) return;
       toast.success(`Added "${tx.description}" to ${trip.name}`);
     } finally {
       setBusyTxId(null);

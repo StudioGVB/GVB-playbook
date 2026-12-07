@@ -13,6 +13,7 @@ import { useWeekTypes } from '@/hooks/useWeekTypes';
 import { useWeeklyBoosts } from '@/hooks/useWeeklyBoosts';
 import { computePolicySnapshot, isInternalTransferTx } from '@/lib/policyEngine';
 import { computeMonthlyPotSchedule, FALLBACK_POT_COLORS } from '@/lib/potPacingEngine';
+import { isGoalArchived } from '@/lib/goalArchive';
 import { formatCurrency, baseAmt, parseUkDate, getEffectiveTxMonthDate } from '@/lib/financeUtils';
 import {
   startOfMonth, endOfMonth, subMonths, addMonths, format,
@@ -694,6 +695,7 @@ export default function FinanceYearly() {
   // Active Goals Target Completion Timeline
   const goalMilestones = useMemo(() => {
     const active = goals.filter(g => {
+      if (isGoalArchived(g)) return false;
       const name = (g.name || '').toLowerCase();
       if ((g as any).is_stash || name.includes('stash')) return false;
       const target = finance.convertToBase(g.target_amount || 0, g.currency);
@@ -721,6 +723,7 @@ export default function FinanceYearly() {
         }
       }
 
+      const deadlineDate = g.deadline ? new Date(g.deadline) : null;
       return {
         id: g.id,
         name: g.name,
@@ -728,7 +731,7 @@ export default function FinanceYearly() {
         assigned,
         remaining,
         percent: pct,
-        deadline: g.deadline ? format(new Date(g.deadline), 'MMM yyyy') : null,
+        deadline: deadlineDate && !isNaN(deadlineDate.getTime()) ? format(deadlineDate, 'MMM yyyy') : null,
         projectedHitMonth: hitMonth,
         color: g.color || '#3b82f6',
       };

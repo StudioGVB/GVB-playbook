@@ -160,14 +160,20 @@ export function useFixedExpensesState() {
 
   useEffect(() => { fetch(); }, [fetch]);
 
-  const add = async (expense: { name: string; amount: number; frequency: string; currency?: string; notes?: string; due_day?: number | null; auto_pay?: boolean; paid_externally?: boolean; effective_from?: string | null; effective_to?: string | null }): Promise<boolean> => {
+  const add = async (
+    expense: { name: string; amount: number; frequency: string; currency?: string; notes?: string; due_day?: number | null; auto_pay?: boolean; paid_externally?: boolean; effective_from?: string | null; effective_to?: string | null },
+    options?: { silent?: boolean; skipRefetch?: boolean },
+  ): Promise<boolean> => {
     if (!user) return false;
     const { error } = await supabase
       .from('finance_fixed_expenses' as any)
       .insert({ ...expense, user_id: user.id } as any);
-    if (error) { toast.error('Failed to add expense'); return false; }
-    toast.success('Fixed expense added');
-    await fetch();
+    if (error) {
+      if (!options?.silent) toast.error('Failed to add expense');
+      return false;
+    }
+    if (!options?.silent) toast.success('Fixed expense added');
+    if (!options?.skipRefetch) await fetch();
     return true;
   };
 
@@ -181,14 +187,17 @@ export function useFixedExpensesState() {
     return true;
   };
 
-  const remove = async (id: string): Promise<boolean> => {
+  const remove = async (id: string, options?: { silent?: boolean; skipRefetch?: boolean }): Promise<boolean> => {
     const { error } = await supabase
       .from('finance_fixed_expenses' as any)
       .delete()
       .eq('id', id);
-    if (error) { toast.error('Failed to delete'); return false; }
-    toast.success('Expense removed');
-    await fetch();
+    if (error) {
+      if (!options?.silent) toast.error('Failed to delete');
+      return false;
+    }
+    if (!options?.silent) toast.success('Expense removed');
+    if (!options?.skipRefetch) await fetch();
     return true;
   };
 

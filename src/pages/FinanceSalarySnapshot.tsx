@@ -4,13 +4,14 @@ import { Edit3, ArrowDown, Plus, Minus, Equal, Sparkles, Wallet } from 'lucide-r
 import { toast } from 'sonner';
 import { useFinanceData, type FinanceGoal } from '@/hooks/useFinanceData';
 import { useFinanceAssumptions } from '@/hooks/useFinanceAssumptions';
-import { useFixedExpenses } from '@/hooks/useFixedExpenses';
+import { useFixedExpenses, toMonthly } from '@/hooks/useFixedExpenses';
 import { useWeeklyBoosts } from '@/hooks/useWeeklyBoosts';
 import { useWeekTypes } from '@/hooks/useWeekTypes';
 import { useFinanceTrips } from '@/hooks/useFinanceTrips';
-import { computePolicySnapshot } from '@/lib/policyEngine';
+import { computePolicySnapshot, isInternalTransferTx } from '@/lib/policyEngine';
 import { calcTakeHome, STUDENT_LOAN_LABELS, StudentLoanPlan } from '@/lib/ukTakeHome';
 import { formatCurrency, baseAmt, isExcludedSpendDate, getEffectiveTxMonthDate } from '@/lib/financeUtils';
+import { deduplicateTransactions } from '@/lib/deduplication';
 
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
@@ -29,16 +30,6 @@ import TaxModelTab from '@/components/finance/TaxModelTab';
 
 const gbp = (n: number) =>
   formatCurrency(Math.round(n * 100) / 100, 'GBP');
-
-// Convert any frequency to monthly cost
-function toMonthly(amount: number, frequency: string): number {
-  switch (frequency) {
-    case 'weekly': return amount * 4.33;
-    case 'fortnightly': return amount * 2.17;
-    case 'yearly': return amount / 12;
-    default: return amount; // monthly / one-off
-  }
-}
 
 export default function FinanceSalarySnapshot() {
   const finance = useFinanceData();
@@ -75,14 +66,19 @@ export default function FinanceSalarySnapshot() {
     setEditOpen(false);
   };
 
+  const dedupedTransactions = useMemo(
+    () => deduplicateTransactions(finance.transactions).cleaned,
+    [finance.transactions],
+  );
+
   const snapshot = useMemo(() => {
     if (!assumptions) return null;
     return computePolicySnapshot(
-      assumptions, finance.accounts, finance.transactions, finance.categories,
+      assumptions, finance.accounts, dedupedTransactions, finance.categories,
       finance.goals, finance.convertToBase, fixedInternal, totalBoostThisWeek,
       weekTypeMap(), trips, fixedAll,
     );
-  }, [assumptions, finance, fixedInternal, fixedAll, totalBoostThisWeek, weekTypeMap, trips]);
+  }, [assumptions, finance, dedupedTransactions, fixedInternal, fixedAll, totalBoostThisWeek, weekTypeMap, trips]);
 
   const takeHome = useMemo(() => calcTakeHome({
     grossAnnual: assumptions?.gross_annual_salary || 0,
@@ -102,9 +98,9 @@ export default function FinanceSalarySnapshot() {
 
   const receivedIncomeSources = useMemo(() => {
     const byCat = new Map<string, { label: string; total: number }>();
-    for (const t of finance.transactions) {
+    for (const t of dedupedTransactions) {
       if (t.amount <= 0) continue;
-      if (t.is_transfer) continue;
+      if (t.is_transfer || t.is_reimbursable || isInternalTransferTx(t)) continue;
       if ((t as any).is_refund) continue;
       const d = getEffectiveTxMonthDate(t, finance.categories);
       if (d < monthStart || d > monthEnd) continue;
@@ -112,7 +108,7 @@ export default function FinanceSalarySnapshot() {
       const key = cat?.id || '__uncat';
       const label = cat?.name || 'Uncategorised income';
       // Skip income categories that are excluded from reports
-      if (cat?.exclude_from_reports) continue;
+      if (cat?.exclude_from_reports || cat?.type === 'transfer') continue;
       const gbpAmt = Math.abs(baseAmt(t as any));
       const cur = byCat.get(key) || { label, total: 0 };
       cur.total += gbpAmt;
@@ -121,7 +117,7 @@ export default function FinanceSalarySnapshot() {
     return Array.from(byCat.values())
       .filter(v => v.total > 0.5)
       .sort((a, b) => b.total - a.total);
-  }, [finance.transactions, finance.categories, monthStart, monthEnd]);
+  }, [dedupedTransactions, finance.categories, monthStart, monthEnd]);
 
   const receivedIncomeTotal = receivedIncomeSources.reduce((s, x) => s + x.total, 0);
 

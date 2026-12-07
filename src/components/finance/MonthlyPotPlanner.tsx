@@ -21,7 +21,7 @@ interface Props {
   categories: FinanceCategory[];
   goals: FinanceGoal[];
   convertToBase: (amt: number, cur: string) => number;
-  updateGoal: (id: string, updates: Partial<FinanceGoal>) => Promise<void>;
+  updateGoal: (id: string, updates: Partial<FinanceGoal>) => Promise<boolean | void>;
   addGoal?: (goal: any) => Promise<any>;
   baseCurrency?: string;
   assumptions?: FinanceAssumptions | null;
@@ -317,6 +317,7 @@ export default function MonthlyPotPlanner({
     }
     setCommitting(true);
     try {
+      let anyFailed = false;
       for (const g of allocatablePots) {
         const addBase = allocatedAmounts[g.id] || 0;
         if (addBase <= 0.01) continue;
@@ -327,7 +328,7 @@ export default function MonthlyPotPlanner({
         const currentTarget = g.target_amount || 0;
 
         // If amount causes goal to exceed target, update target or cap
-        const newAssigned = currentAssigned + addNative;
+        const newAssigned = Math.round((currentAssigned + addNative) * 100) / 100;
         const updates: Partial<FinanceGoal> = {
           assigned_amount: newAssigned,
         };
@@ -335,7 +336,15 @@ export default function MonthlyPotPlanner({
           updates.target_amount = newAssigned;
         }
 
-        await updateGoal(g.id, updates);
+        const ok = await updateGoal(g.id, updates);
+        if (ok === false) {
+          anyFailed = true;
+        }
+      }
+
+      if (anyFailed) {
+        toast.error('Some pots failed to update — please refresh and check balances before retrying.');
+        return;
       }
 
       const updatedPlan: SavedPlan = {

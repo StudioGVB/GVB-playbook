@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { computePolicySnapshot } from '@/lib/policyEngine';
 import { formatCurrency } from '@/lib/financeUtils';
+import { isGoalArchived } from '@/lib/goalArchive';
 import { addWeeks, format } from 'date-fns';
 import { toast } from 'sonner';
 import type { useFinanceData } from '@/hooks/useFinanceData';
@@ -116,13 +117,14 @@ export default function PurchaseTimingEvaluator({
 
   // Match FinancePools Emergency Fund calculation
   const { currentEmergencyFunded, emergencyShortfall, isEmergencyIncomplete } = useMemo(() => {
-    const emergencyGoal = goals.find(
+    const activeGoals = goals.filter(g => !isGoalArchived(g));
+    const emergencyGoal = activeGoals.find(
       g => (g as any).is_emergency === true || g.name.toLowerCase().includes('emergency')
     );
     const emergencyGoalAssigned = emergencyGoal
       ? convertToBase(emergencyGoal.assigned_amount || 0, emergencyGoal.currency)
       : 0;
-    const assignedOtherGoalsTotal = goals
+    const assignedOtherGoalsTotal = activeGoals
       .filter(g => !(g as any).is_emergency && !g.name.toLowerCase().includes('emergency'))
       .filter(g => (g.assigned_amount || 0) > 0)
       .reduce((s, g) => s + convertToBase(g.assigned_amount || 0, g.currency), 0);

@@ -485,9 +485,10 @@ export default function FinanceCostOfLiving() {
                 onClick={async () => {
                   if (!confirm("This will replace all your current fixed expenses with the ones from the screenshot. Proceed?")) return;
                   try {
-                    // Delete all existing
-                    await Promise.all(fx.expenses.map(e => fx.remove(e.id)));
-                    // Add new ones
+                    // Delete all existing silently, then add presets and refetch once
+                    await Promise.all(
+                      fx.expenses.map(e => fx.remove(e.id, { silent: true, skipRefetch: true })),
+                    );
                     const presets = [
                       { name: 'UK Flat (rent + bills incl.)', amount: 720, frequency: 'monthly', currency: 'GBP', due_day: 1, auto_pay: true, paid_externally: false },
                       { name: 'Meds', amount: 200, frequency: 'every_6_weeks', currency: 'GBP', due_day: null, auto_pay: false, paid_externally: false },
@@ -497,8 +498,9 @@ export default function FinanceCostOfLiving() {
                       { name: 'Amazon', amount: 9, frequency: 'monthly', currency: 'GBP', due_day: 24, auto_pay: false, paid_externally: false },
                     ];
                     for (const p of presets) {
-                      await fx.add(p);
+                      await fx.add(p, { silent: true, skipRefetch: true });
                     }
+                    await fx.refetch();
                     toast.success('Bills updated to match screenshot!');
                   } catch (err) {
                     toast.error('Failed to sync bills');

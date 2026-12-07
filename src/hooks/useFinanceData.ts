@@ -1248,9 +1248,10 @@ export function useFinanceDataState() {
     if (error) {
       console.error('Update transaction error:', error);
       toast.error('Update failed: ' + error.message);
-      return;
+      return false;
     }
     await fetchAll();
+    return true;
   };
 
   /**

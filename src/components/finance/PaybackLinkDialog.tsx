@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -10,9 +10,9 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Handshake, Search, CheckCircle2 } from 'lucide-react';
-import { formatCurrency, parseUkDate } from '@/lib/financeUtils';
+import { formatCurrency, parseUkDate, formatUkDate } from '@/lib/financeUtils';
 import type { FinanceTransaction } from '@/hooks/useFinanceData';
-import { format, differenceInDays } from 'date-fns';
+import { differenceInDays } from 'date-fns';
 
 interface Props {
   open: boolean;
@@ -54,6 +54,12 @@ export default function PaybackLinkDialog({
   const [search, setSearch] = useState('');
   const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Reset stale candidate selection and search whenever opening for a different transaction
+  useEffect(() => {
+    setSelectedCandidateId(null);
+    setSearch('');
+  }, [sourceTransaction?.id, open]);
 
   const sourceOrigAmt = getOrigAmount(sourceTransaction);
   const isSourceIncome = Boolean(sourceTransaction && sourceOrigAmt > 0);
@@ -189,7 +195,7 @@ export default function PaybackLinkDialog({
             </span>
           </div>
           <p className="text-[10px] text-muted-foreground">
-            {sourceTransaction.posted_at ? format(new Date(sourceTransaction.posted_at), 'MMM d, yyyy') : 'Recent'}
+            {sourceTransaction.posted_at ? formatUkDate(sourceTransaction.posted_at, 'MMM d, yyyy') : 'Recent'}
           </p>
         </div>
 
@@ -315,7 +321,7 @@ export default function PaybackLinkDialog({
                         {candidate.merchant || candidate.description || 'Transaction'}
                       </span>
                       <span className="text-[10px] text-muted-foreground">
-                        {candidate.posted_at ? format(new Date(candidate.posted_at), 'MMM d, yyyy') : 'Recent'}
+                        {candidate.posted_at ? formatUkDate(candidate.posted_at, 'MMM d, yyyy') : 'Recent'}
                         {alreadyPaired && ' · Already has a payback linked'}
                       </span>
                     </div>

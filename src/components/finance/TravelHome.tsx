@@ -175,13 +175,21 @@ export function TravelHome({
     [stats, weeklyAllowanceInfo?.remaining, effectiveCurrency],
   );
 
-  const stashGoal = useMemo(
-    () =>
-      finance.goals.find(
-        g => (g as any).is_stash === true || (g.name || '').toLowerCase().includes('stash'),
-      ) || null,
-    [finance.goals],
-  );
+  const stashGoal = useMemo(() => {
+    const stashes = finance.goals.filter(
+      g => (g as any).is_stash === true || (g.name || '').toLowerCase().includes('stash'),
+    );
+    const hasMeta = (g: any) =>
+      typeof g.description === 'string' &&
+      (g.description.includes('last_settled_week') || g.description.includes('closed_weeks'));
+    return (
+      stashes.find(hasMeta) ||
+      stashes.find(g => (g.assigned_amount || 0) > 0) ||
+      stashes.find(g => g.currency === effectiveCurrency) ||
+      stashes[0] ||
+      null
+    );
+  }, [finance.goals, effectiveCurrency]);
   const stashBalanceBase = stashGoal
     ? finance.convertToBase(stashGoal.assigned_amount || 0, stashGoal.currency || effectiveCurrency)
     : 0;
@@ -206,6 +214,9 @@ export function TravelHome({
       await finance.categorizeTransactions();
       await finance.refetch();
       toast.success('Banks synced! Holiday spend updated.');
+    } catch (err) {
+      console.error('Holiday bank sync error:', err);
+      toast.error('Failed to sync banks. Please try again.');
     } finally {
       setSyncingBanks(false);
     }
@@ -214,7 +225,7 @@ export function TravelHome({
   const handleTopUpFromStash = async () => {
     if (!goal || !stashGoal) return;
     const val = parseFloat(topUpAmount);
-    if (!val || val <= 0) {
+    if (isNaN(val) || val <= 0) {
       toast.error('Enter an amount to move');
       return;
     }
@@ -229,7 +240,7 @@ export function TravelHome({
       const deductStashNative = Math.round((val / stashRate) * 100) / 100;
       const addGoalNative = Math.round((val / goalRate) * 100) / 100;
 
-      await Promise.all([
+      const results = await Promise.all([
         finance.updateGoal(stashGoal.id, {
           assigned_amount: Math.max(0, Math.round(((stashGoal.assigned_amount || 0) - deductStashNative) * 100) / 100),
         } as any),
@@ -237,6 +248,10 @@ export function TravelHome({
           assigned_amount: Math.round(((goal.assigned_amount || 0) + addGoalNative) * 100) / 100,
         } as any),
       ]);
+      if (results.some(ok => !ok)) {
+        toast.error('Could not complete transfer — please refresh and check balances.');
+        return;
+      }
       toast.success(`Moved ${fmt(val)} from ${stashGoal.name} → ${goal.name}`);
       setTopUpAmount('');
       setTopUpOpen(false);

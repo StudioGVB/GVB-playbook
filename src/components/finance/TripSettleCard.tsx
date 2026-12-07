@@ -47,9 +47,18 @@ export function TripSettleCard({ trip, goal, stats, baseCurrency }: TripSettleCa
     return null;
   }
 
-  const stashGoal = finance.goals.find(
+  const stashes = finance.goals.filter(
     g => (g as any).is_stash === true || (g.name || '').toLowerCase().includes('stash'),
-  ) || null;
+  );
+  const hasMeta = (g: any) =>
+    typeof g.description === 'string' &&
+    (g.description.includes('last_settled_week') || g.description.includes('closed_weeks'));
+  const stashGoal =
+    stashes.find(hasMeta) ||
+    stashes.find(g => (g.assigned_amount || 0) > 0) ||
+    stashes.find(g => g.currency === baseCurrency) ||
+    stashes[0] ||
+    null;
 
   const toGoalNative = (amtBase: number, targetGoal: FinanceGoal) => {
     const oneInBase = finance.convertToBase(1, targetGoal.currency || baseCurrency) || 1;
@@ -86,27 +95,37 @@ export function TripSettleCard({ trip, goal, stats, baseCurrency }: TripSettleCa
 
       if (mode === 'sweep_to_stash' && stashGoal && remainingAfterUnsettledBase > 0) {
         // Set trip pot to £0 and sweep leftover into Savings Stash
-        await finance.updateGoal(goal.id, { assigned_amount: 0 } as any);
+        const ok1 = await finance.updateGoal(goal.id, { assigned_amount: 0 } as any);
+        if (!ok1) return;
+        localStorage.setItem(`gvb_pool_manual_zero_${goal.id}`, 'true');
         const sweepStashNative = toGoalNative(remainingAfterUnsettledBase, stashGoal);
-        await finance.updateGoal(stashGoal.id, {
+        const ok2 = await finance.updateGoal(stashGoal.id, {
           assigned_amount: Math.round(((stashGoal.assigned_amount || 0) + sweepStashNative) * 100) / 100,
         } as any);
+        if (!ok2) return;
         toast.success(
           `Settled ${trip.name}! Deducted ${fmt(stats.unsettledSpent)} and swept ${fmt(remainingAfterUnsettledBase)} leftover → ${stashGoal.name}`,
         );
       } else if (mode === 'cover_from_stash' && stashGoal && overspendBase > 0) {
-        await finance.updateGoal(goal.id, { assigned_amount: 0 } as any);
+        const ok1 = await finance.updateGoal(goal.id, { assigned_amount: 0 } as any);
+        if (!ok1) return;
+        localStorage.setItem(`gvb_pool_manual_zero_${goal.id}`, 'true');
         const deductStashNative = toGoalNative(overspendBase, stashGoal);
-        await finance.updateGoal(stashGoal.id, {
+        const ok2 = await finance.updateGoal(stashGoal.id, {
           assigned_amount: Math.max(0, Math.round(((stashGoal.assigned_amount || 0) - deductStashNative) * 100) / 100),
         } as any);
+        if (!ok2) return;
         toast.success(
           `Settled ${trip.name}! Covered ${fmt(overspendBase)} overspend from ${stashGoal.name}`,
         );
       } else {
         // Keep exact remaining balance in the trip pot
         const nextGoalNative = toGoalNative(remainingAfterUnsettledBase, goal);
-        await finance.updateGoal(goal.id, { assigned_amount: nextGoalNative } as any);
+        const ok = await finance.updateGoal(goal.id, { assigned_amount: nextGoalNative } as any);
+        if (!ok) return;
+        if (nextGoalNative <= 0.005) {
+          localStorage.setItem(`gvb_pool_manual_zero_${goal.id}`, 'true');
+        }
         toast.success(
           `Settled ${trip.name}! Permanently deducted ${fmt(stats.unsettledSpent)} from ${goal.name} (${fmt(remainingAfterUnsettledBase)} remaining)`,
         );

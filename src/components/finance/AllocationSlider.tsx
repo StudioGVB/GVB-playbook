@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatCurrency } from '@/lib/financeUtils';
+import { isGoalArchived } from '@/lib/goalArchive';
 import type { FinanceGoal } from '@/hooks/useFinanceData';
 
 const PALETTE = ['#0EA5E9', '#EC4899', '#F59E0B', '#8B5CF6', '#22C55E', '#EF4444', '#14B8A6', '#F97316'];
@@ -27,6 +28,7 @@ export default function AllocationSlider({
 }) {
   const allocatable = useMemo(
     () => goals.filter(g => {
+      if (isGoalArchived(g)) return false;
       if ((g as any).is_stash || /stash/i.test(g.name)) return false;
       const targetBase = convertToBase ? convertToBase(g.target_amount || 0, g.currency) : (g.target_amount || 0);
       const assignedBase = convertToBase ? convertToBase(g.assigned_amount || 0, g.currency) : (g.assigned_amount || 0);

@@ -34,21 +34,23 @@ export function LogTripExpenseDialog({ tripId, tripName, categories, trigger }: 
 
   const handleSave = async () => {
     const value = parseFloat(amount);
-    if (!value || value <= 0) { toast.error('Enter an amount'); return; }
+    if (isNaN(value) || value <= 0) { toast.error('Enter an amount'); return; }
     setSaving(true);
     try {
       const accountId = await getOrCreateExternalAccount();
       if (!accountId) return;
-      await addManualTransaction({
+      const created = await addManualTransaction({
         account_id: accountId,
         amount: -Math.abs(value), // expense = negative
         description: description.trim() || `Trip expense — ${tripName}`,
-        posted_at: date.toISOString(),
+        // Noon UTC avoids local-midnight shifting back 1 day in BST / positive UTC offsets
+        posted_at: `${format(date, 'yyyy-MM-dd')}T12:00:00.000Z`,
         trip_id: tripId,
         is_travel_spend: true,
         category_id: categoryId === '__none__' ? null : categoryId,
         raw: { source: 'manual_external', logged_via: 'trip_expense_dialog' },
       } as any);
+      if (!created) return;
       toast.success('Trip expense logged');
       reset();
       setOpen(false);

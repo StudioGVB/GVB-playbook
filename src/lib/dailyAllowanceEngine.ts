@@ -42,6 +42,7 @@ export interface VentureWeeklyDepositItem {
   name: string;
   amount: number;
   postedDate: Date;
+  effectiveDate: Date;
 }
 
 export interface MonthDailyAllowancePlan {
@@ -102,8 +103,10 @@ export interface WeekAllowanceFromDaysResult {
   weeklyEssentialAllowance: number;
   weeklyBaseFunAllowance: number;
   weeklyBaseSpendCap: number;       // 7-day sum of Base Daily Cap (Essentials + Base Fun from Gamma)
-  weeklyVentureBoost: number;       // Venture Advisory deposits that landed in this Mon-Sun week
+  weeklyVentureBoost: number;       // Venture Advisory deposits funding this Mon-Sun week
   weeklyVentureItems: VentureWeeklyDepositItem[];
+  queuedVentureForNextWeek: number; // Venture Advisory deposits landed this week, queued for next week
+  queuedVentureItems: VentureWeeklyDepositItem[];
   weeklyExtraIncomeDrip: number;    // ElevenLabs / BPG / Etsy daily drips active during this week's 7 days
   weeklyExtraIncomeBoost: number;   // weeklyVentureBoost + weeklyExtraIncomeDrip
   weeklyTotalFunAllowance: number;  // weeklyBaseFunAllowance + weeklyVentureBoost + weeklyExtraIncomeDrip
@@ -143,9 +146,26 @@ export interface MonthStashSweepSummary {
 }
 
 /**
+ * Starting with Venture Advisory deposits landing on or after Mon Dec 7, 2026
+ * (first deposit: Thu Dec 10, 2026), weekly Venture pay funds the FOLLOWING Monday–Sunday
+ * budget week in full so Monday morning always starts with the complete weekly budget.
+ * Historical deposits before Dec 7, 2026 keep their original week so past closed weeks never shift.
+ */
+const VENTURE_NEXT_WEEK_CUTOFF = new Date(2026, 11, 7, 0, 0, 0, 0); // Mon Dec 7, 2026
+
+export function getVentureEffectiveBudgetDate(postedDate: Date): Date {
+  const postedDay = startOfDay(postedDate);
+  if (postedDay >= VENTURE_NEXT_WEEK_CUTOFF) {
+    return addDays(startOfWeek(postedDay, { weekStartsOn: 1 }), 7);
+  }
+  return postedDay;
+}
+
+/**
  * Classifies an income transaction into one of 3 distinct cadences:
  * 1. 'gamma': Base monthly Gamma salary (~£2,400), shifted to Month M+1 if paid on/after the 24th of Month M.
- * 2. 'venture': Weekly Venture Advisory / Batchbase pay (~£70/wk), added directly to the week it lands.
+ * 2. 'venture': Weekly Venture Advisory / Batchbase pay (~£70/wk). From Dec 7, 2026 onward, deposits (typically
+ *               Thursdays) fund the following Mon–Sun week in full. Prior deposits stay in the week they landed.
  * 3. 'extra': Irregular side income (ElevenLabs, Back Pocket Games, Etsy, etc.), divided across
  *             the remaining days left in the calendar month from the day it lands.
  */
@@ -198,7 +218,7 @@ export function classifyIncomeTxForMonth(
     };
   }
 
-  // Weekly Venture Advisory (~£70/wk): added directly to the week it lands
+  // Weekly Venture Advisory (~£70/wk): from Dec 7, 2026 onward, funds the following Mon–Sun week in full
   if (
     text.includes('venture') ||
     text.includes('batchbase') ||
@@ -213,7 +233,7 @@ export function classifyIncomeTxForMonth(
       streamName: 'Venture Advisory',
       amount: amt,
       rawDate,
-      effectiveMonthDate: rawDate,
+      effectiveMonthDate: getVentureEffectiveBudgetDate(rawDate),
     };
   }
 
@@ -317,12 +337,14 @@ export function computeMonthDailyAllowancePlan(params: {
         });
       }
     } else if (info.kind === 'venture') {
-      if (info.rawDate >= mStart && info.rawDate <= mEnd) {
+      const effectiveDate = startOfDay(info.effectiveMonthDate);
+      if (effectiveDate >= mStart && effectiveDate <= mEnd) {
         ventureDepositsInMonth.push({
           txId: tx.id,
           name: tx.merchant || tx.description || 'Venture Advisory',
           amount: info.amount,
           postedDate: startOfDay(info.rawDate),
+          effectiveDate,
         });
       }
     } else if (info.kind === 'extra') {
@@ -650,17 +672,42 @@ export function computeWeekAllowanceFromDays(params: {
 
   const homeDaysCount = 7 - tripDaysCount;
 
-  // Venture Advisory weekly payments: added directly to the week they land (never stacked across the whole month)
+  // Venture Advisory weekly payments:
+  // Deposits on/after Dec 7, 2026 (starting Thu Dec 10) have effectiveDate = next Monday,
+  // so they fund the FOLLOWING Mon–Sun week in full from Monday morning.
+  const wsStart = startOfDay(ws);
   const weeklyVentureMap = new Map<string, VentureWeeklyDepositItem>();
   for (const plan of monthPlans.values()) {
     for (const vItem of plan.ventureDepositsInMonth) {
-      if (vItem.postedDate >= startOfDay(ws) && vItem.postedDate <= we) {
+      if (vItem.effectiveDate >= wsStart && vItem.effectiveDate <= we) {
         weeklyVentureMap.set(vItem.txId, vItem);
       }
     }
   }
   const weeklyVentureItems = Array.from(weeklyVentureMap.values());
   const weeklyVentureBoost = weeklyVentureItems.reduce((sum, item) => sum + item.amount, 0);
+
+  // Also detect any Venture deposit that physically landed during this Mon–Sun week
+  // and is queued to fund NEXT week's budget (so the UI can reassure the user it was captured)
+  const catByIdForQueue = new Map(categories.map(c => [c.id, c]));
+  const { cleaned: dedupedForQueue } = deduplicateTransactions(transactions);
+  const queuedVentureItems: VentureWeeklyDepositItem[] = [];
+  for (const tx of dedupedForQueue) {
+    const info = classifyIncomeTxForMonth(tx, catByIdForQueue);
+    if (!info || info.kind !== 'venture') continue;
+    const postedDay = startOfDay(info.rawDate);
+    const effectiveDay = startOfDay(info.effectiveMonthDate);
+    if (postedDay >= wsStart && postedDay <= we && effectiveDay > we) {
+      queuedVentureItems.push({
+        txId: tx.id,
+        name: tx.merchant || tx.description || 'Venture Advisory',
+        amount: info.amount,
+        postedDate: postedDay,
+        effectiveDate: effectiveDay,
+      });
+    }
+  }
+  const queuedVentureForNextWeek = queuedVentureItems.reduce((sum, item) => sum + item.amount, 0);
 
   const segments: WeekMonthSegment[] = Array.from(segmentMap.values()).map(seg => ({
     monthKey: seg.monthKey,
@@ -693,6 +740,8 @@ export function computeWeekAllowanceFromDays(params: {
     weeklyBaseSpendCap,
     weeklyVentureBoost,
     weeklyVentureItems,
+    queuedVentureForNextWeek,
+    queuedVentureItems,
     weeklyExtraIncomeDrip,
     weeklyExtraIncomeBoost,
     weeklyTotalFunAllowance,
@@ -760,9 +809,9 @@ export function computeMonthStashSweepSummary(params: {
   const closedWeeksInMonth: MonthStashSweepSummary['closedWeeksInMonth'] = [];
 
   for (const [wkKey, grp] of daysByWeek.entries()) {
-    // Include any Venture Advisory deposits that landed on the days of this week inside this month
+    // Include any Venture Advisory deposits whose effective budget date falls in this week portion of the month
     const ventureInThisWeekPortion = monthPlan.ventureDepositsInMonth
-      .filter(v => grp.days.some(d => format(d.date, 'yyyy-MM-dd') === format(v.postedDate, 'yyyy-MM-dd')))
+      .filter(v => grp.days.some(d => format(d.date, 'yyyy-MM-dd') === format(v.effectiveDate, 'yyyy-MM-dd')))
       .reduce((s, v) => s + v.amount, 0);
 
     const allowanceInMonth =

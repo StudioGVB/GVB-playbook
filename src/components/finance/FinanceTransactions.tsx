@@ -244,7 +244,7 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
   const creatingIncomeSourcesRef = useRef(false);
 
   useEffect(() => {
-    if (finance.loading || creatingIncomeSourcesRef.current) return;
+    if (finance.loading || !finance.hasLoadedOnce || creatingIncomeSourcesRef.current) return;
     const missing = INCOME_SOURCE_OPTIONS.filter(source => (
       !categories.some(c => c.type === 'income' && c.name.trim().toLowerCase() === source.name.toLowerCase())
     ));
@@ -254,7 +254,7 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
     Promise.all(missing.map(source => addCategory({ name: source.name, type: 'income', color: source.color }).catch(() => {})))
       .finally(() => { creatingIncomeSourcesRef.current = false; });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [finance.loading, categories.length]);
+  }, [finance.loading, finance.hasLoadedOnce, categories.length]);
 
   const genericIncomeCategory = useMemo(() => (
     categories.find(c => c.type === 'income' && c.name.trim().toLowerCase() === 'income') || null
