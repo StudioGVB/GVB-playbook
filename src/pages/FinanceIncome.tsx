@@ -126,10 +126,11 @@ export default function FinanceIncome() {
   // Dynamic income sources: active categories always shown; archived shown only if month has transactions
   const incomeCats = useMemo(() => {
     const seen = new Set<string>();
+    const catById = new Map(categories.map(c => [c.id, c]));
     const monthTxCategoryIds = new Set(
       transactions
         .filter(t => {
-          const d = new Date(t.posted_at);
+          const d = getEffectiveTxMonthDate(t, catById);
           return d >= monthStart && d <= monthEnd;
         })
         .map(t => t.category_id)

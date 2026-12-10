@@ -2,8 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
-import { formatCurrency, baseAmt } from '@/lib/financeUtils';
-import { resolveTripForTransaction } from '@/lib/tripEngine';
+import { formatCurrency, baseAmt, parseUkDate } from '@/lib/financeUtils';
+import { parseLocalDateOnly, resolveTripForTransaction } from '@/lib/tripEngine';
 import { isGoalArchived } from '@/lib/goalArchive';
 import type { FinanceGoal, FinanceTransaction, FinanceAccount } from '@/hooks/useFinanceData';
 import type { FinanceTrip } from '@/hooks/useFinanceTrips';
@@ -184,7 +184,7 @@ export default function MonthlyPotLedger({
       }[] = [];
 
       goalTxs.forEach(t => {
-        const txDate = new Date(t.posted_at);
+        const txDate = parseUkDate(t.posted_at);
         if (txDate >= mStart && txDate <= mEnd) {
           const bAmt = baseAmt(t);
           if (t.amount > 0 || (t.is_transfer && bAmt > 0)) {
@@ -214,8 +214,8 @@ export default function MonthlyPotLedger({
       // 3. Boosts in this month
       const monthBoosts = boosts.filter(b => {
         if (b.goal_id !== g.id) return false;
-        const bDate = new Date(b.week_start);
-        return bDate >= mStart && bDate <= mEnd;
+        const bDate = parseLocalDateOnly(b.week_start);
+        return Boolean(bDate && bDate >= mStart && bDate <= mEnd);
       });
       const boostTotal = monthBoosts.reduce((s, b) => s + b.amount, 0);
       monthBoosts.forEach(b => {

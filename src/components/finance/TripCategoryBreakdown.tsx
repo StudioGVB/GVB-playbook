@@ -57,11 +57,9 @@ export function TripCategoryBreakdown({
     const tripTxs = getTripTransactions(syntheticTrip, transactions, allTrips || [syntheticTrip]);
 
     const totals = new Map<string, { name: string; color: string; amount: number; count: number }>();
+    const refundsByCategory = new Map<string, number>();
 
-    for (const tx of tripTxs) {
-      const net = tripTxNetBase(tx);
-      if (net <= 0) continue; // skip refund credits from pie slices (netted in pool totals)
-
+    const resolveCategoryInfo = (tx: FinanceTransaction) => {
       const cat = tx.category_id ? categories.find(c => c.id === tx.category_id) : null;
       let name = cat?.name || 'Uncategorized';
       let color = cat?.color;
@@ -83,14 +81,26 @@ export function TripCategoryBreakdown({
           color = '#F97316';
         }
       }
+      return { name, color };
+    };
 
-      const key = name;
-      const existing = totals.get(key);
+    // Pass 1: total all expenses & collect refunds by category (order-independent!)
+    for (const tx of tripTxs) {
+      const net = tripTxNetBase(tx);
+      if (Math.abs(net) <= 0.004) continue;
+      const { name, color } = resolveCategoryInfo(tx);
+
+      if (net < 0) {
+        refundsByCategory.set(name, (refundsByCategory.get(name) || 0) + Math.abs(net));
+        continue;
+      }
+
+      const existing = totals.get(name);
       if (existing) {
         existing.amount += net;
         existing.count += 1;
       } else {
-        totals.set(key, {
+        totals.set(name, {
           name,
           color: color || FALLBACK_COLORS[totals.size % FALLBACK_COLORS.length],
           amount: net,
@@ -99,8 +109,31 @@ export function TripCategoryBreakdown({
       }
     }
 
-    const rows = Array.from(totals.values()).sort((a, b) => b.amount - a.amount);
-    const total = rows.reduce((s, r) => s + r.amount, 0);
+    // Pass 2: subtract refunds from matching categories, spilling any excess into unallocatedRefunds
+    let unallocatedRefunds = 0;
+    refundsByCategory.forEach((refundAmt, name) => {
+      const existing = totals.get(name);
+      if (existing) {
+        existing.amount -= refundAmt;
+      } else {
+        unallocatedRefunds += refundAmt;
+      }
+    });
+
+    // Clamp negative per-category remainders cleanly into unallocatedRefunds
+    const rows = Array.from(totals.values())
+      .map(r => {
+        if (r.amount < 0) {
+          unallocatedRefunds += Math.abs(r.amount);
+          return { ...r, amount: 0 };
+        }
+        return { ...r, amount: Math.round(r.amount * 100) / 100 };
+      })
+      .filter(r => r.amount > 0.004)
+      .sort((a, b) => b.amount - a.amount);
+
+    const grossRowsTotal = rows.reduce((s, r) => s + r.amount, 0);
+    const total = Math.max(0, Math.round((grossRowsTotal - unallocatedRefunds) * 100) / 100);
     return { rows, total };
   }, [tripId, trip, startDate, endDate, goalId, transactions, allTrips, categories]);
 

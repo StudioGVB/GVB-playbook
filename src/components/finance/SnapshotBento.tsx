@@ -2,7 +2,8 @@ import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { startOfMonth, endOfMonth, differenceInDays, format } from 'date-fns';
 import { Calendar, DollarSign, Scale, Receipt, Wallet } from 'lucide-react';
-import { formatCurrency, baseAmt } from '@/lib/financeUtils';
+import { formatCurrency, baseAmt, getEffectiveTxMonthDate } from '@/lib/financeUtils';
+import { isInternalTransferTx } from '@/lib/policyEngine';
 
 const gbp = (n: number) => formatCurrency(n, 'GBP');
 
@@ -32,14 +33,10 @@ export default function SnapshotBento({
   const daysElapsed = Math.min(daysInMonth, differenceInDays(now, mStart) + 1);
   const monthProgress = daysElapsed / daysInMonth;
 
-  const monthTx = useMemo(
-    () => transactions.filter(t => {
-      const d = new Date(t.posted_at);
-      return d >= mStart && d <= mEnd && !t.is_transfer;
-    }),
-    [transactions, mStart, mEnd],
+  const catMap = useMemo(
+    () => new Map(categories.map(c => [c.id, c])),
+    [categories],
   );
-
   const essentialCatIds = useMemo(
     () => new Set(categories.filter(c => c.is_essential && c.type === 'variable').map(c => c.id)),
     [categories],
@@ -49,28 +46,32 @@ export default function SnapshotBento({
     [categories],
   );
 
+  const monthTx = useMemo(
+    () => transactions.filter(t => {
+      if (t.is_transfer || t.is_reimbursable || t.transfer_status === 'confirmed' || t.transfer_status === 'auto_confirmed') return false;
+      if (isInternalTransferTx(t)) return false;
+      const d = getEffectiveTxMonthDate(t, catMap);
+      return d >= mStart && d <= mEnd;
+    }),
+    [transactions, catMap, mStart, mEnd],
+  );
+
   const monthSpend = useMemo(() => {
     let bills = 0, essentials = 0, fun = 0;
     for (const t of monthTx) {
       if (t.amount >= 0) continue;
+      if (t.goal_id || t.trip_id || t.is_travel_spend) continue;
+      const cat = catMap.get(t.category_id || '');
+      if (cat?.exclude_from_reports || cat?.type === 'income' || cat?.type === 'transfer') continue;
+
       const gbpAmt = Math.abs(baseAmt(t as any));
-      const desc = `${t.merchant || ''} ${t.description || ''}`.toLowerCase();
       const type = catType.get(t.category_id || '');
 
-      // Check fixed expenses: explicit link, category, keywords (rent, flat, landlord), or template match
+      // Only count explicitly tagged bills (never blindly guess by amount)
       const isFixed =
         Boolean(t.fixed_expense_id) ||
         Boolean((t as any).is_fixed) ||
-        type === 'fixed' ||
-        desc.includes('rent') ||
-        desc.includes('flat') ||
-        desc.includes('landlord') ||
-        desc.includes('accommodation') ||
-        desc.includes('tenancy') ||
-        (Array.isArray(fixedExpenses) && fixedExpenses.some((fe: any) => {
-          const feAmt = Number(fe.amount) || 0;
-          return Math.abs(gbpAmt - feAmt) <= Math.max(2, feAmt * 0.05);
-        }));
+        type === 'fixed';
 
       if (isFixed) {
         bills += gbpAmt;

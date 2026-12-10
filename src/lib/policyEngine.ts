@@ -1200,7 +1200,8 @@ export function computeRequiredGoalSavingsMonthly(
     ) {
       continue;
     }
-    if (g.start_date && new Date(g.start_date) > endOfMonth(now)) continue;
+    const goalStart = parseLocalDateOnly(g.start_date);
+    if (goalStart && goalStart > endOfMonth(now)) continue;
     const targetBase = convertToBase ? convertToBase(g.target_amount || 0, g.currency) : (g.target_amount || 0);
     const assignedBase = convertToBase ? convertToBase(g.assigned_amount || 0, g.currency) : (g.assigned_amount || 0);
     const spentBase = spentByGoalBase.get(g.id) || 0;
@@ -1212,7 +1213,7 @@ export function computeRequiredGoalSavingsMonthly(
     if (remainingBase <= 0.01) continue;
 
     if (g.deadline) {
-      const dl = new Date(g.deadline);
+      const dl = parseLocalDateOnly(g.deadline) || new Date(g.deadline);
       const daysLeft = Math.max(1, Math.ceil((dl.getTime() - anchorNow.getTime()) / (1000 * 60 * 60 * 24)));
       const monthlyTarget = Math.min(remainingBase, (remainingBase / daysLeft) * daysInThisMonth);
       poolSavingsMonthly += monthlyTarget;

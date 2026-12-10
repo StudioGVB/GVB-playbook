@@ -19,6 +19,7 @@ import { useFinanceData } from '@/hooks/useFinanceData';
 import { useFinanceAssumptions } from '@/hooks/useFinanceAssumptions';
 import { useAutoLinkFixedBills } from '@/hooks/useAutoLinkFixedBills';
 import { formatCurrency, parseUkDate } from '@/lib/financeUtils';
+import { parseLocalDateOnly } from '@/lib/tripEngine';
 import { isGoalArchived } from '@/lib/goalArchive';
 import { toast } from 'sonner';
 
@@ -183,7 +184,8 @@ export default function FinanceCostOfLiving() {
     for (const g of (finance.goals || [])) {
       if (isGoalArchived(g)) continue;
       if ((g as any).is_stash || g.name.toLowerCase().includes('stash')) continue;
-      if (g.start_date && new Date(g.start_date) > now) continue;
+      const goalStart = parseLocalDateOnly(g.start_date);
+      if (goalStart && goalStart > now) continue;
 
       const targetBase = finance.convertToBase(g.target_amount || 0, g.currency);
       const assignedBase = finance.convertToBase(g.assigned_amount || 0, g.currency);
@@ -196,7 +198,7 @@ export default function FinanceCostOfLiving() {
 
       if (!isCompleted) {
         if (g.deadline) {
-          const dl = new Date(g.deadline);
+          const dl = parseLocalDateOnly(g.deadline) || new Date(g.deadline);
           const daysLeft = Math.max(1, Math.ceil((dl.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
           const weeksLeft = Math.max(1, daysLeft / 7);
           weeklyPace = Math.min(remainingBase, remainingBase / weeksLeft);

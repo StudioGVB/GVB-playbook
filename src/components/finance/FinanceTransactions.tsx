@@ -177,7 +177,7 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
       account_id: targetAccountId,
       amount: finalAmount,
       description: newTxDescription.trim(),
-      posted_at: new Date(newTxDate).toISOString(),
+      posted_at: /^\d{4}-\d{2}-\d{2}$/.test(newTxDate) ? `${newTxDate}T12:00:00.000Z` : new Date(newTxDate).toISOString(),
       category_id: newTxCategoryId || null,
     });
 
@@ -273,8 +273,42 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
       .filter(Boolean) as typeof categories;
   }, [categories]);
 
-  const incomeCategoryOptions = useMemo(() => categories.filter(c => c.type === 'income'), [categories]);
-  const expenseCategoryOptions = useMemo(() => categories.filter(c => c.type !== 'income'), [categories]);
+  const poolNameKeys = useMemo(() => {
+    const set = new Set<string>();
+    for (const g of goals) {
+      const norm = (g.name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      if (norm) set.add(norm);
+      const compact = norm.replace(/[^a-z0-9]/g, '');
+      if (compact) set.add(compact);
+    }
+    return set;
+  }, [goals]);
+
+  const isPoolOrSavingsCategory = useCallback((c: typeof categories[number]) => {
+    if (c.type === 'savings') return true;
+    const norm = (c.name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const compact = norm.replace(/[^a-z0-9]/g, '');
+    if (poolNameKeys.has(norm) || poolNameKeys.has(compact)) return true;
+    if (
+      norm === 'savings' ||
+      norm === 'savings stash' ||
+      norm === 'emergency' ||
+      norm === 'emergency fund' ||
+      norm === 'emergency reserve'
+    ) {
+      return true;
+    }
+    return false;
+  }, [poolNameKeys]);
+
+  const incomeCategoryOptions = useMemo(
+    () => categories.filter(c => c.type === 'income' && !c.is_archived),
+    [categories]
+  );
+  const expenseCategoryOptions = useMemo(
+    () => categories.filter(c => c.type !== 'income' && !c.is_archived && !isPoolOrSavingsCategory(c)),
+    [categories, isPoolOrSavingsCategory]
+  );
 
   const uncategorizedCount = transactions.filter(tx => !tx.category_id).length;
   const transferCount = transactions.filter(tx => tx.is_transfer || tx.transfer_group_id).length;
@@ -556,14 +590,41 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
   const [txForTripDialog, setTxForTripDialog] = useState<any | null>(null);
 
   const handleTripAssign = useCallback(async (tx: any, tripId: string | null, excludeFromTrip = false) => {
-    const nextRaw = { ...((tx.raw as any) || {}) };
+    let nextRaw: Record<string, any> = {};
+    if (tx.raw) {
+      if (typeof tx.raw === 'string') {
+        try {
+          const parsed = JSON.parse(tx.raw);
+          if (parsed && typeof parsed === 'object') nextRaw = { ...parsed };
+        } catch {
+          nextRaw = {};
+        }
+      } else if (typeof tx.raw === 'object') {
+        nextRaw = { ...tx.raw };
+      }
+    }
+
+    const prevGoalId = (tx as any).goal_id as string | null | undefined;
 
     if (tripId) {
       delete nextRaw.exclude_from_trip;
       const targetTrip = trips.find(t => t.id === tripId);
+      const hasConflictingGoal = Boolean(prevGoalId && prevGoalId !== targetTrip?.goal_id);
+      if (hasConflictingGoal && prevGoalId) {
+        const oldGoal = goals.find(g => g.id === prevGoalId);
+        if (oldGoal) {
+          const netBase = tripTxNetBase(tx);
+          const oneInBase = finance.convertToBase(1, oldGoal.currency || baseCurrency) || 1;
+          const refundNative = Math.round((netBase / oneInBase) * 100) / 100;
+          await finance.updateGoal(oldGoal.id, {
+            assigned_amount: Math.max(0, Math.round(((oldGoal.assigned_amount || 0) + refundNative) * 100) / 100),
+          } as any);
+        }
+      }
       await updateTransaction(tx.id, {
         trip_id: tripId,
         is_travel_spend: true,
+        ...(hasConflictingGoal ? { goal_id: null } : {}),
         raw: nextRaw,
       } as any);
       toast.success(`Assigned to holiday: ${targetTrip?.name || 'Trip'}`);
@@ -572,7 +633,6 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
 
     // Removing from trip (or explicitly excluding from date auto-matching)
     const prevTrip = resolveTripForTransaction(tx, trips);
-    const prevGoalId = (tx as any).goal_id as string | null | undefined;
     const wasSettledToTripGoal = Boolean(prevTrip?.goal_id && prevGoalId === prevTrip.goal_id);
     if (wasSettledToTripGoal && prevTrip?.goal_id) {
       const linkedGoal = goals.find(g => g.id === prevTrip.goal_id);
@@ -1678,17 +1738,6 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
                                     </button>
                                   </>
                                 )}
-                                <div className="border-t my-1.5" />
-                                <button
-                                  onClick={() => {
-                                    setOpenPoolPopoverTxId(null);
-                                    setTxToSplit(tx);
-                                    setSplitDialogOpen(true);
-                                  }}
-                                  className="w-full text-left text-xs px-2 py-1.5 rounded hover:bg-muted/60 transition-colors flex items-center gap-1.5 font-semibold text-primary"
-                                >
-                                  <Scissors className="w-3.5 h-3.5 text-primary" /> Split with a pot...
-                                </button>
                               </PopoverContent>
                             </Popover>
                           ) : tx.amount > 0 ? (
