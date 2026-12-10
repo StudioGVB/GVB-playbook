@@ -318,10 +318,17 @@ export default function FinanceBudget() {
   const [selectedDate, setSelectedDate] = useState(() => new Date());
 
   const today = useMemo(() => new Date(), []);
+  const currentWeekStart = useMemo(() => startOfWeek(today, { weekStartsOn: 1 }), [today]);
   const isCurrentWeek = useMemo(() => isSameWeek(selectedDate, today, { weekStartsOn: 1 }), [selectedDate, today]);
   
   const weekStart = useMemo(() => startOfWeek(selectedDate, { weekStartsOn: 1 }), [selectedDate]);
   const weekEnd = useMemo(() => endOfWeek(selectedDate, { weekStartsOn: 1 }), [selectedDate]);
+  const isFutureWeek = useMemo(() => weekStart > currentWeekStart, [weekStart, currentWeekStart]);
+  const isPastWeek = !isCurrentWeek && !isFutureWeek;
+  const daysUntilWeekStarts = useMemo(
+    () => (isFutureWeek ? Math.max(1, differenceInDays(startOfDay(weekStart), startOfDay(today))) : 0),
+    [isFutureWeek, weekStart, today],
+  );
 
   const weekStartKey = useMemo(() => format(weekStart, 'yyyy-MM-dd'), [weekStart]);
 
@@ -996,33 +1003,39 @@ export default function FinanceBudget() {
   const pulseDenom = Math.max(totalWeeklyBudget, pulseUsed, 1);
 
   // Insight state
-  const insightTone: 'good' | 'warn' | 'bad' = !isCurrentWeek
-    ? (weekNetDifference >= 0 ? 'good' : 'bad')
-    : (isOverBudget ? 'bad' : snapshot.carryForwardDebt > 0 ? 'warn' : 'good');
+  const insightTone: 'good' | 'warn' | 'bad' = isFutureWeek
+    ? 'good'
+    : isPastWeek
+      ? (weekNetDifference >= 0 ? 'good' : 'bad')
+      : (isOverBudget ? 'bad' : snapshot.carryForwardDebt > 0 ? 'warn' : 'good');
 
-  const insightTitle = !isCurrentWeek
-    ? (weekNetDifference > 0
-        ? `Week Closed: Underspent by +${fmt(weekNetDifference)}`
-        : weekNetDifference < 0
-          ? `Week Closed: Overspent by −${fmt(Math.abs(weekNetDifference))}`
-          : 'Week Closed: Landed On Target')
-    : (isOverBudget
-        ? `You're ${fmt(overAmount)} over this week`
-        : snapshot.carryForwardDebt > 0
-          ? `Carried from last week: −${fmt(snapshot.carryForwardDebt)}`
-          : "You're on track");
+  const insightTitle = isFutureWeek
+    ? `Upcoming Week · Budget Pending`
+    : isPastWeek
+      ? (weekNetDifference > 0
+          ? `Week Closed: Underspent by +${fmt(weekNetDifference)}`
+          : weekNetDifference < 0
+            ? `Week Closed: Overspent by −${fmt(Math.abs(weekNetDifference))}`
+            : 'Week Closed: Landed On Target')
+      : (isOverBudget
+          ? `You're ${fmt(overAmount)} over this week`
+          : snapshot.carryForwardDebt > 0
+            ? `Carried from last week: −${fmt(snapshot.carryForwardDebt)}`
+            : "You're on track");
 
-  const insightSubtitle = !isCurrentWeek
-    ? (weekNetDifference > 0
-        ? `Leftover ${fmt(weekNetDifference)} was automatically assigned into Savings Stash 💰`
-        : weekNetDifference < 0
-          ? `${fmt(Math.abs(weekNetDifference))} was automatically deducted from Savings Stash 📉`
-          : 'Spending landed exactly on budget (zero net change to Savings Stash) 🎯')
-    : (isOverBudget
-        ? `Resets in ${daysUntilReset} day${daysUntilReset !== 1 ? 's' : ''} · overspend will be deducted next week`
-        : snapshot.carryForwardDebt > 0
-          ? "Fun Money budget reduced this week to settle the gap"
-          : `Spending pace is ${fmt(combinedDailyPace)}/day — within budget`);
+  const insightSubtitle = isFutureWeek
+    ? `Starts ${format(weekStart, 'EEEE d MMM')} · Planned pace is ${fmt(dailyPaceLine)}/day across 7 days`
+    : isPastWeek
+      ? (weekNetDifference > 0
+          ? `Leftover ${fmt(weekNetDifference)} was automatically assigned into Savings Stash 💰`
+          : weekNetDifference < 0
+            ? `${fmt(Math.abs(weekNetDifference))} was automatically deducted from Savings Stash 📉`
+            : 'Spending landed exactly on budget (zero net change to Savings Stash) 🎯')
+      : (isOverBudget
+          ? `Resets in ${daysUntilReset} day${daysUntilReset !== 1 ? 's' : ''} · overspend will be deducted next week`
+          : snapshot.carryForwardDebt > 0
+            ? "Fun Money budget reduced this week to settle the gap"
+            : `Spending pace is ${fmt(combinedDailyPace)}/day — within budget`);
 
   const handleCoverFromStash = async () => {
     if (!stashGoal) return;
@@ -1205,28 +1218,43 @@ export default function FinanceBudget() {
       <div className="text-center pt-3 sm:pt-6 pb-2">
         <span className={cn(
           "text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.2em]",
-          !isCurrentWeek
-            ? (weekNetDifference >= 0 ? "text-emerald-600" : "text-amber-700")
-            : (isOverBudget ? "text-amber-700" : "text-muted-foreground/70")
+          isFutureWeek
+            ? "text-muted-foreground/70"
+            : isPastWeek
+              ? (weekNetDifference >= 0 ? "text-emerald-600" : "text-amber-700")
+              : (isOverBudget ? "text-amber-700" : "text-muted-foreground/70")
         )}>
-          {!isCurrentWeek
-            ? (weekNetDifference > 0 ? 'Week Closed · Underspent' : weekNetDifference < 0 ? 'Week Closed · Overspent' : 'Week Closed · On Target')
-            : (isOverBudget
-                ? 'Slightly Over Budget This Week'
-                : 'Safe to Spend This Week')}
+          {isFutureWeek
+            ? 'Upcoming Week · Pending'
+            : isPastWeek
+              ? (weekNetDifference > 0 ? 'Week Closed · Underspent' : weekNetDifference < 0 ? 'Week Closed · Overspent' : 'Week Closed · On Target')
+              : (isOverBudget
+                  ? 'Slightly Over Budget This Week'
+                  : 'Safe to Spend This Week')}
         </span>
         <h1 className={cn(
           "text-4xl xs:text-5xl sm:text-6xl md:text-7xl font-display font-black mt-2.5 sm:mt-4 mb-2 sm:mb-3 tracking-tight tabular-nums break-words",
-          !isCurrentWeek
-            ? (weekNetDifference >= 0 ? "text-emerald-600" : "text-amber-700")
-            : (isOverBudget ? "text-amber-700" : "text-[#FF2EB8]")
+          isFutureWeek
+            ? "text-[#FF2EB8]"
+            : isPastWeek
+              ? (weekNetDifference >= 0 ? "text-emerald-600" : "text-amber-700")
+              : (isOverBudget ? "text-amber-700" : "text-[#FF2EB8]")
         )}>
-          {!isCurrentWeek
-            ? (weekNetDifference >= 0 ? `+${fmt(weekNetDifference)}` : `−${fmt(Math.abs(weekNetDifference))}`)
-            : (isOverBudget ? `−${fmt(overAmount)}` : fmt(combinedSafeToSpend))}
+          {isFutureWeek
+            ? fmt(totalWeeklyBudget)
+            : isPastWeek
+              ? (weekNetDifference >= 0 ? `+${fmt(weekNetDifference)}` : `−${fmt(Math.abs(weekNetDifference))}`)
+              : (isOverBudget ? `−${fmt(overAmount)}` : fmt(combinedSafeToSpend))}
         </h1>
         <p className="text-xs sm:text-base text-muted-foreground max-w-md mx-auto px-2">
-          {!isCurrentWeek ? (
+          {isFutureWeek ? (
+            <>
+              Planned budget of{' '}
+              <span className="text-foreground font-semibold tabular-nums">{fmt(dailyPaceLine)}/day</span>
+              {' '}across 7 days · Starts in{' '}
+              <span className="text-foreground font-semibold">{daysUntilWeekStarts} day{daysUntilWeekStarts !== 1 ? 's' : ''}</span>
+            </>
+          ) : isPastWeek ? (
             weekNetDifference > 0 ? (
                 <>Auto-saved <span className="font-semibold text-emerald-600 tabular-nums">{fmt(weekNetDifference)}</span> straight into Savings Stash 💰</>
               ) : weekNetDifference < 0 ? (
@@ -1256,16 +1284,18 @@ export default function FinanceBudget() {
               <div
                 className={cn(
                   "h-full rounded-full transition-all",
-                  !isCurrentWeek
-                    ? (weekNetDifference >= 0 ? "bg-emerald-500" : "bg-amber-500")
-                    : (isOverBudget ? "bg-amber-500" : "bg-emerald-500")
+                  isFutureWeek
+                    ? "bg-muted-foreground/30"
+                    : isPastWeek
+                      ? (weekNetDifference >= 0 ? "bg-emerald-500" : "bg-amber-500")
+                      : (isOverBudget ? "bg-amber-500" : "bg-emerald-500")
                 )}
-                style={{ width: `${!isCurrentWeek ? 100 : Math.min(100, (dayOfWeek / 7) * 100)}%` }}
+                style={{ width: `${isFutureWeek ? 0 : isPastWeek ? 100 : Math.min(100, (dayOfWeek / 7) * 100)}%` }}
               />
             </div>
             <div className="flex justify-between mt-2.5 text-[9px] sm:text-[10px] font-bold text-muted-foreground/60 uppercase tracking-widest">
-              <span>{format(now, 'EEEE')}</span>
-              <span>{!isCurrentWeek ? 'Week Complete (7/7d)' : `${daysLeft} Day${daysLeft !== 1 ? 's' : ''} Left`}</span>
+              <span>{isFutureWeek ? `Starts ${format(weekStart, 'EEE d MMM')}` : isPastWeek ? format(weekStart, 'd MMM') + ' – ' + format(weekEnd, 'd MMM') : format(now, 'EEEE')}</span>
+              <span>{isFutureWeek ? 'Pending (0/7d)' : isPastWeek ? 'Week Complete (7/7d)' : `${daysLeft} Day${daysLeft !== 1 ? 's' : ''} Left`}</span>
             </div>
           </div>
         </div>
@@ -1412,35 +1442,39 @@ export default function FinanceBudget() {
         </div>
         <div className={cn(
           "bg-white rounded-2xl border-2 p-4 sm:p-5",
-          (!isCurrentWeek ? weekNetDifference < 0 : isOverBudget)
+          (isPastWeek ? weekNetDifference < 0 : !isFutureWeek && isOverBudget)
             ? "border-amber-400/50 shadow-[4px_4px_0px_0px_rgba(245,158,11,0.15)]"
             : "border-[#22C55E]/40 shadow-[4px_4px_0px_0px_rgba(34,197,94,0.15)]"
         )}>
           <p className={cn(
             "text-[10px] font-display font-bold uppercase tracking-[0.15em] mb-2",
-            (!isCurrentWeek ? weekNetDifference < 0 : isOverBudget) ? "text-amber-800" : "text-[#166534]"
+            (isPastWeek ? weekNetDifference < 0 : !isFutureWeek && isOverBudget) ? "text-amber-800" : "text-[#166534]"
           )}>
-            {!isCurrentWeek ? 'Total Spent' : 'Spent So Far'}
+            {isFutureWeek ? 'Pending Spend' : isPastWeek ? 'Total Spent' : 'Spent So Far'}
           </p>
           <p className={cn(
             "font-display font-black tabular-nums text-2xl sm:text-3xl leading-none",
-            (!isCurrentWeek ? weekNetDifference < 0 : isOverBudget) ? 'text-amber-800' : 'text-slate-900'
+            (isPastWeek ? weekNetDifference < 0 : !isFutureWeek && isOverBudget) ? 'text-amber-800' : 'text-slate-900'
           )}>
             {fmt(essentialSpentThisWeek + effectiveFunSpent)}
           </p>
           <p className="text-[11px] text-slate-500 mt-1.5 font-medium">
-            {!isCurrentWeek ? '7 of 7 days complete' : `Day ${dayOfWeek} of 7`}
+            {isFutureWeek
+              ? `Starts in ${daysUntilWeekStarts}d · 0 of 7 days`
+              : isPastWeek
+                ? '7 of 7 days complete'
+                : `Day ${dayOfWeek} of 7`}
           </p>
         </div>
         <div className="bg-white rounded-2xl border-2 border-[#FF2EB8]/40 p-4 sm:p-5 shadow-[4px_4px_0px_0px_rgba(255,46,184,0.15)]">
           <p className="text-[#FF2EB8] text-[10px] font-display font-bold uppercase tracking-[0.15em] mb-2">
-            {!isCurrentWeek ? 'Avg Daily Spend' : 'Daily Pace'}
+            {isPastWeek ? 'Avg Daily Spend' : 'Daily Pace'}
           </p>
           <p className="text-slate-900 font-display font-black tabular-nums text-2xl sm:text-3xl leading-none">
-            {fmt(!isCurrentWeek ? (essentialSpentThisWeek + effectiveFunSpent) / 7 : dailyPaceLine)}
+            {fmt(isPastWeek ? (essentialSpentThisWeek + effectiveFunSpent) / 7 : dailyPaceLine)}
           </p>
           <p className="text-[11px] text-slate-500 mt-1.5 font-medium">
-            {!isCurrentWeek ? 'actual avg / day' : 'target / day'}
+            {isFutureWeek ? 'planned / day' : isPastWeek ? 'actual avg / day' : 'target / day'}
           </p>
         </div>
       </div>
@@ -1532,7 +1566,7 @@ export default function FinanceBudget() {
             </div>
           )}
           <Badge variant="outline" className="text-[10px] whitespace-nowrap hidden sm:inline-flex">
-            {!isCurrentWeek ? 'Closed' : `Resets in ${daysUntilReset}d`}
+            {isFutureWeek ? `Starts in ${daysUntilWeekStarts}d` : isPastWeek ? 'Closed' : `Resets in ${daysUntilReset}d`}
           </Badge>
         </CardContent>
       </Card>
@@ -1542,12 +1576,12 @@ export default function FinanceBudget() {
         <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-muted-foreground/75 mb-3">Pool Breakdown</p>
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <MetricCard
-            label={!isCurrentWeek ? "Total Spent" : "Spent This Week"}
+            label={isFutureWeek ? "Pending Spend" : isPastWeek ? "Total Spent" : "Spent This Week"}
             value={fmt(essentialSpentThisWeek + effectiveFunSpent)}
             icon={Zap}
             delta={`of ${fmt(totalWeeklyBudget)}`}
             deltaType="neutral"
-            subtitle={<span>{!isCurrentWeek ? "7 of 7 days complete" : `Day ${dayOfWeek} of 7`} · <span className="text-muted-foreground/50">{fmtGbp(essentialSpentThisWeek + effectiveFunSpent)}</span></span>}
+            subtitle={<span>{isFutureWeek ? `Starts in ${daysUntilWeekStarts}d` : isPastWeek ? "7 of 7 days complete" : `Day ${dayOfWeek} of 7`} · <span className="text-muted-foreground/50">{fmtGbp(essentialSpentThisWeek + effectiveFunSpent)}</span></span>}
             valueClassName="text-foreground"
             className="bg-white border-2 border-slate-200 shadow-[4px_4px_0px_0px_rgba(15,23,42,0.04)]"
           />
@@ -1628,7 +1662,7 @@ export default function FinanceBudget() {
             <div className="flex items-center gap-2">
               <CalendarIcon className="w-3.5 h-3.5 text-muted-foreground" />
               <p className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
-                Daily Spending — {!isCurrentWeek ? 'Selected Week' : 'This Week'}
+                Daily Spending — {isFutureWeek ? 'Upcoming Week' : isPastWeek ? 'Selected Week' : 'This Week'}
               </p>
             </div>
             {weekPoolSpend.totalPoolSpend > 0 && (
@@ -1641,7 +1675,7 @@ export default function FinanceBudget() {
           <div className="flex items-end gap-1 h-28">
             {dailySpendingStacked.map((day, i) => {
               const isToday = isCurrentWeek && i === dayOfWeek - 1;
-              const isFuture = isCurrentWeek && i >= dayOfWeek;
+              const isFuture = isFutureWeek || (isCurrentWeek && i >= dayOfWeek);
               const isTripDay = Boolean(snapshot.weekAllowancePlan?.days?.[i]?.isTripDay);
               const livingTotal = day.essential + day.fun;
               const poolDay = dailyPoolStacked[i] || { trip: 0, pot: 0, total: 0, entries: [] };
@@ -1968,7 +2002,7 @@ export default function FinanceBudget() {
                     }}
                   />
                   <p className="text-[11px] font-bold uppercase tracking-wider text-sky-800">
-                    Funded from Pools {!isCurrentWeek ? 'That Week' : 'This Week'}
+                    Funded from Pools {isFutureWeek ? 'Scheduled That Week' : isPastWeek ? 'That Week' : 'This Week'}
                   </p>
                   <Badge variant="outline" className="text-[9px] px-1.5 py-0 border-dashed border-sky-300 bg-sky-50/80 text-sky-700 font-semibold">
                     Excluded from weekly budget
