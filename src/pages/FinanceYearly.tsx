@@ -30,6 +30,7 @@ import {
   CheckCircle2, AlertCircle, Info, Plane, Coins, Zap,
   Layers, Check
 } from 'lucide-react';
+import BudgetPaceReflectionCard from '@/components/finance/BudgetPaceReflectionCard';
 
 export default function FinanceYearly() {
   const finance = useFinanceData();
@@ -37,7 +38,8 @@ export default function FinanceYearly() {
   const { expenses: fixedExpenses = [], monthlyTotalInternal: fixedExpensesMonthly, monthlyTotal: fixedExpensesMonthlyAll } = useFixedExpenses();
   const { trips } = useFinanceTrips();
   const { weekTypeMap: wtMap } = useWeekTypes();
-  const { totalBoostThisWeek } = useWeeklyBoosts();
+  const { totalBoostThisWeek, boosts } = useWeeklyBoosts();
+  const weekTypeMapVal = useMemo(() => wtMap(), [wtMap]);
 
   const categories = useMemo(() => finance.categories || [], [finance.categories]);
   const transactions = useMemo(() => finance.transactions || [], [finance.transactions]);
@@ -1774,6 +1776,24 @@ export default function FinanceYearly() {
           )}
         </CardContent>
       </Card>
+
+      {/* ========================================================= */}
+      {/* SPENDING VS ALLOCATED: LAST 4 WEEKS + PRIOR 3 MONTHS      */}
+      {/* ========================================================= */}
+      <BudgetPaceReflectionCard
+        assumptions={assumptions}
+        accounts={accounts}
+        transactions={transactions}
+        categories={categories}
+        goals={goals}
+        trips={tripsList}
+        boosts={boosts}
+        weekTypeMap={weekTypeMapVal}
+        fixedExpensesMonthly={fixedExpensesMonthly}
+        fixedExpensesMonthlyAll={fixedExpensesMonthlyAll}
+        convertToBase={finance.convertToBase}
+        baseCurrency={baseCurrency}
+      />
 
       {/* ========================================================= */}
       {/* TWO COLUMN DEEP DIVE: REFLECTION VS. PREDICTION           */}
