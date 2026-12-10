@@ -11,13 +11,15 @@ import { useWeekTypes } from '@/hooks/useWeekTypes';
 import { useFinanceTrips } from '@/hooks/useFinanceTrips';
 import { computePolicySnapshot, computeActualSpendingIncome, computeWeekVariableSpend, computeTypicalWeeklyVariableSpend, evaluateMidMonthPotFeasibility, isInternalTransferTx, getTripInWeek } from '@/lib/policyEngine';
 import { isTxInAnyTripSpend, computePoolAndTripSpendInRange, computeTripPoolStats, type PoolFundedSummaryItem } from '@/lib/tripEngine';
+import { classifyIncomeTxForMonth } from '@/lib/dailyAllowanceEngine';
 import { deduplicateTransactions } from '@/lib/deduplication';
 import { parseCoverMeta, planOverspendCover, planUnderspendRepay, type CoverMeta, type CoverStep } from '@/lib/overspendCover';
 import { isGoalArchived } from '@/lib/goalArchive';
 import { formatCurrency, baseAmt, parseUkDate } from '@/lib/financeUtils';
 import { getForeignCurrencyDisplay } from '@/lib/fxRates';
 import { subDays, startOfDay, startOfWeek, endOfWeek, endOfMonth, addMonths, differenceInDays, format, addWeeks, subWeeks, isSameWeek, addDays } from 'date-fns';
-import { Lock, ShoppingCart, PartyPopper, Zap, X, Info, TrendingDown, Calendar as CalendarIcon, Shield, Target, ChevronDown, History, Clock, Check, Plane, ChevronLeft, ChevronRight, RefreshCw, Sparkles, Loader2 } from 'lucide-react';
+import { Lock, ShoppingCart, PartyPopper, Zap, X, Info, TrendingDown, Calendar as CalendarIcon, Shield, Target, ChevronDown, History, Clock, Check, Plane, ChevronLeft, ChevronRight, RefreshCw, Sparkles, Loader2, PieChart as PieChartIcon } from 'lucide-react';
+import { PieChart, Pie, Cell, Tooltip as RechartsTooltip, ResponsiveContainer } from 'recharts';
 import { toast } from 'sonner';
 import { MetricCard } from '@/components/finance/MetricCard';
 import { DonutChart } from '@/components/finance/DonutChart';
@@ -730,6 +732,20 @@ export default function FinanceBudget() {
   // Build category map
   const catMap = useMemo(() => new Map(finance.categories.map(c => [c.id, c])), [finance.categories]);
 
+  // Dynamically derive expected weekly Venture Advisory pay from most recent actual Venture deposit
+  const expectedWeeklyVenture = useMemo(() => {
+    const ventureDeposits: Array<{ date: Date; amount: number }> = [];
+    for (const tx of dedupedTransactions) {
+      const info = classifyIncomeTxForMonth(tx, catMap);
+      if (info && info.kind === 'venture' && info.amount > 0) {
+        ventureDeposits.push({ date: info.rawDate, amount: info.amount });
+      }
+    }
+    if (ventureDeposits.length === 0) return 0;
+    ventureDeposits.sort((a, b) => b.date.getTime() - a.date.getTime());
+    return Math.round(ventureDeposits[0].amount * 100) / 100;
+  }, [dedupedTransactions, catMap]);
+
   // Essential categories from is_essential flag
   const essentialCatIds = useMemo(() => new Set(
     finance.categories.filter(c => c.is_essential && c.type === 'variable').map(c => c.id)
@@ -994,6 +1010,95 @@ export default function FinanceBudget() {
   const totalWeeklySpent = essentialSpentThisWeek + effectiveFunSpent;
   const weekNetDifference = totalWeeklyBudget - totalWeeklySpent;
 
+  // Future weeks: show expected budget (including upcoming Thursday Venture Advisory pay) vs confirmed real budget
+  const receivedVentureThisWeek = snapshot.weekAllowancePlan?.weeklyVentureBoost ?? 0;
+  const hasPendingVenture = isFutureWeek && receivedVentureThisWeek <= 0.01 && expectedWeeklyVenture > 0.01;
+  const pendingExpectedVenture = hasPendingVenture ? expectedWeeklyVenture : 0;
+  const expectedVenturePayDate = subDays(weekStart, 4); // Thursday before weekStart funds this Mon–Sun week
+  const expectedWeeklyBudget = Math.round((totalWeeklyBudget + pendingExpectedVenture) * 100) / 100;
+  const expectedDailyPace = expectedWeeklyBudget / 7;
+
+  // Weekly Income Breakdown Pie Chart slices (exact sources funding this week's allowance)
+  const weeklyIncomePieSlices: Array<{
+    name: string;
+    value: number;
+    color: string;
+    pending?: boolean;
+    sublabel?: string;
+  }> = [];
+  if (snapshot.weekAllowancePlan) {
+    const plan = snapshot.weekAllowancePlan;
+    if (plan.weeklyBaseSpendCap > 0.01) {
+      weeklyIncomePieSlices.push({
+        name: 'Gamma Salary',
+        value: Math.round(plan.weeklyBaseSpendCap * 100) / 100,
+        color: '#FF2EB8',
+        sublabel: 'Base weekly cap',
+      });
+    }
+    if (plan.weeklyVentureBoost > 0.01) {
+      weeklyIncomePieSlices.push({
+        name: 'Venture Advisory',
+        value: Math.round(plan.weeklyVentureBoost * 100) / 100,
+        color: '#0ea5e9',
+        sublabel: 'Received weekly pay',
+      });
+    } else if (pendingExpectedVenture > 0.01) {
+      weeklyIncomePieSlices.push({
+        name: 'Venture Advisory',
+        value: Math.round(pendingExpectedVenture * 100) / 100,
+        color: '#7dd3fc',
+        pending: true,
+        sublabel: `Est. ${format(expectedVenturePayDate, 'EEE d MMM')}`,
+      });
+    }
+    if (plan.weeklyExtraIncomeDrip > 0.01) {
+      // Exact per-stream contribution across the 7 days of this week
+      const streamTotals = new Map<string, number>();
+      for (const d of plan.days) {
+        const dom = d.date.getDate();
+        for (const item of plan.activeExtraIncomeItems) {
+          if (format(item.postedDate, 'yyyy-MM') === d.monthKey && dom >= item.dayOfMonth) {
+            streamTotals.set(item.streamName, (streamTotals.get(item.streamName) || 0) + item.dailyBoostAmount);
+          }
+        }
+      }
+      const streamPalette = ['#10b981', '#8b5cf6', '#14b8a6', '#f97316', '#6366f1'];
+      if (streamTotals.size > 0) {
+        let idx = 0;
+        for (const [streamName, rawAmt] of Array.from(streamTotals.entries()).sort((a, b) => b[1] - a[1])) {
+          const val = Math.round(rawAmt * 100) / 100;
+          if (val <= 0.01) continue;
+          weeklyIncomePieSlices.push({
+            name: streamName,
+            value: val,
+            color: streamPalette[idx % streamPalette.length],
+            sublabel: 'Side income drip',
+          });
+          idx += 1;
+        }
+      } else {
+        weeklyIncomePieSlices.push({
+          name: 'Side Income',
+          value: Math.round(plan.weeklyExtraIncomeDrip * 100) / 100,
+          color: '#10b981',
+          sublabel: 'Monthly drip',
+        });
+      }
+    }
+    if (boostAmount > 0.01) {
+      weeklyIncomePieSlices.push({
+        name: 'Stash Boost',
+        value: Math.round(boostAmount * 100) / 100,
+        color: '#f59e0b',
+        sublabel: 'Manual top-up',
+      });
+    }
+  }
+  const weeklyIncomePieTotal = Math.round(
+    weeklyIncomePieSlices.reduce((sum, s) => sum + s.value, 0) * 100,
+  ) / 100;
+
   const pulseSegments = [
     { label: 'Essentials spent', value: essentialSpentThisWeek, color: '#0ea5e9' },
     { label: 'Fun spent', value: effectiveFunSpent, color: '#FF2EB8' },
@@ -1010,7 +1115,7 @@ export default function FinanceBudget() {
       : (isOverBudget ? 'bad' : snapshot.carryForwardDebt > 0 ? 'warn' : 'good');
 
   const insightTitle = isFutureWeek
-    ? `Upcoming Week · Budget Pending`
+    ? (hasPendingVenture ? 'Upcoming Week · Awaiting Venture Pay' : 'Upcoming Week · Budget Pending')
     : isPastWeek
       ? (weekNetDifference > 0
           ? `Week Closed: Underspent by +${fmt(weekNetDifference)}`
@@ -1024,7 +1129,9 @@ export default function FinanceBudget() {
             : "You're on track");
 
   const insightSubtitle = isFutureWeek
-    ? `Starts ${format(weekStart, 'EEEE d MMM')} · Planned pace is ${fmt(dailyPaceLine)}/day across 7 days`
+    ? (hasPendingVenture
+        ? `Expected ${fmt(expectedWeeklyBudget)} (${fmt(expectedDailyPace)}/d) · ${fmt(totalWeeklyBudget)} confirmed until ~${fmt(pendingExpectedVenture)} Venture pay lands`
+        : `Starts ${format(weekStart, 'EEEE d MMM')} · Planned pace is ${fmt(dailyPaceLine)}/day across 7 days`)
     : isPastWeek
       ? (weekNetDifference > 0
           ? `Leftover ${fmt(weekNetDifference)} was automatically assigned into Savings Stash 💰`
@@ -1200,12 +1307,12 @@ export default function FinanceBudget() {
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
-                {snapshot.isTravelWeek && (
+                {isCurrentWeek && snapshot.isTravelWeek && (
                   <Button size="sm" className="flex-1 sm:flex-initial gap-1.5 bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold" onClick={() => navigate('/')}>
                     <Plane className="w-3.5 h-3.5" /> Holiday Hub
                   </Button>
                 )}
-                <Button variant="outline" size="sm" className="flex-1 sm:flex-initial gap-1.5 text-xs" onClick={() => navigate('/travel/trips')}>
+                <Button variant="outline" size="sm" className="flex-1 sm:flex-initial gap-1.5 text-xs" onClick={() => navigate(weekTrip ? `/travel/trips?trip=${weekTrip.id}` : '/travel/trips')}>
                   Manage Trip
                 </Button>
               </div>
@@ -1225,7 +1332,7 @@ export default function FinanceBudget() {
               : (isOverBudget ? "text-amber-700" : "text-muted-foreground/70")
         )}>
           {isFutureWeek
-            ? 'Upcoming Week · Pending'
+            ? (hasPendingVenture ? 'Upcoming Week · Expected Budget' : 'Upcoming Week · Pending')
             : isPastWeek
               ? (weekNetDifference > 0 ? 'Week Closed · Underspent' : weekNetDifference < 0 ? 'Week Closed · Overspent' : 'Week Closed · On Target')
               : (isOverBudget
@@ -1241,19 +1348,32 @@ export default function FinanceBudget() {
               : (isOverBudget ? "text-amber-700" : "text-[#FF2EB8]")
         )}>
           {isFutureWeek
-            ? fmt(totalWeeklyBudget)
+            ? fmt(expectedWeeklyBudget)
             : isPastWeek
               ? (weekNetDifference >= 0 ? `+${fmt(weekNetDifference)}` : `−${fmt(Math.abs(weekNetDifference))}`)
               : (isOverBudget ? `−${fmt(overAmount)}` : fmt(combinedSafeToSpend))}
         </h1>
         <p className="text-xs sm:text-base text-muted-foreground max-w-md mx-auto px-2">
           {isFutureWeek ? (
-            <>
-              Planned budget of{' '}
-              <span className="text-foreground font-semibold tabular-nums">{fmt(dailyPaceLine)}/day</span>
-              {' '}across 7 days · Starts in{' '}
-              <span className="text-foreground font-semibold">{daysUntilWeekStarts} day{daysUntilWeekStarts !== 1 ? 's' : ''}</span>
-            </>
+            hasPendingVenture ? (
+              <>
+                <span className="text-foreground font-semibold tabular-nums">{fmt(totalWeeklyBudget)}</span>{' '}
+                real until{' '}
+                <span className="text-sky-600 font-semibold tabular-nums">~{fmt(pendingExpectedVenture)}</span>{' '}
+                Venture Advisory pay lands{' '}
+                <span className="text-muted-foreground/80">(est. {format(expectedVenturePayDate, 'EEE d MMM')})</span>
+                <span className="block text-[11px] sm:text-xs text-muted-foreground/80 mt-1">
+                  Expected <span className="font-semibold text-foreground tabular-nums">{fmt(expectedDailyPace)}/day</span> across 7 days · Starts in {daysUntilWeekStarts} day{daysUntilWeekStarts !== 1 ? 's' : ''}
+                </span>
+              </>
+            ) : (
+              <>
+                Planned budget of{' '}
+                <span className="text-foreground font-semibold tabular-nums">{fmt(dailyPaceLine)}/day</span>
+                {' '}across 7 days · Starts in{' '}
+                <span className="text-foreground font-semibold">{daysUntilWeekStarts} day{daysUntilWeekStarts !== 1 ? 's' : ''}</span>
+              </>
+            )
           ) : isPastWeek ? (
             weekNetDifference > 0 ? (
                 <>Auto-saved <span className="font-semibold text-emerald-600 tabular-nums">{fmt(weekNetDifference)}</span> straight into Savings Stash 💰</>
@@ -1331,17 +1451,28 @@ export default function FinanceBudget() {
       {/* === KPI STRIP (3 colorful bento tiles) === */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
         <div className="bg-white rounded-2xl border-2 border-[#FF7AD1]/40 p-4 sm:p-5 shadow-[4px_4px_0px_0px_rgba(255,46,184,0.15)]">
-          <div className="flex items-center justify-between gap-1 mb-2">
-            <p className="text-[#FF2EB8] text-[10px] font-display font-bold uppercase tracking-[0.15em]">Weekly Budget</p>
-            {snapshot.weekAllowancePlan?.isCrossMonthWeek && (
-              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-pink-50 text-[#FF2EB8] border border-pink-200">
-                Split Month Week
-              </span>
-            )}
+          <div className="flex items-center justify-between gap-1 mb-2 flex-wrap">
+            <p className="text-[#FF2EB8] text-[10px] font-display font-bold uppercase tracking-[0.15em]">
+              {hasPendingVenture ? 'Expected Weekly Budget' : 'Weekly Budget'}
+            </p>
+            <div className="flex items-center gap-1">
+              {hasPendingVenture && (
+                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 tabular-nums">
+                  {fmt(totalWeeklyBudget)} real
+                </span>
+              )}
+              {snapshot.weekAllowancePlan?.isCrossMonthWeek && (
+                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-pink-50 text-[#FF2EB8] border border-pink-200">
+                  Split Month Week
+                </span>
+              )}
+            </div>
           </div>
-          <p className="text-slate-900 font-display font-black tabular-nums text-2xl sm:text-3xl leading-none">{fmt(totalWeeklyBudget)}</p>
+          <p className="text-slate-900 font-display font-black tabular-nums text-2xl sm:text-3xl leading-none">
+            {fmt(isFutureWeek ? expectedWeeklyBudget : totalWeeklyBudget)}
+          </p>
           <p className="text-[11px] text-slate-500 mt-1.5 font-medium">
-            {fmt(essentialWeeklyBudget)} essentials · {fmt(snapshot.weeklyFunBudget)} fun
+            {fmt(essentialWeeklyBudget)} essentials · {fmt(snapshot.weeklyFunBudget + pendingExpectedVenture)} fun
           </p>
 
           {/* 3-Line Weekly Allowance Receipt */}
@@ -1376,6 +1507,21 @@ export default function FinanceBudget() {
                   </span>
                   <span className="tabular-nums shrink-0">
                     +{fmt(snapshot.weekAllowancePlan.weeklyVentureBoost)}
+                  </span>
+                </div>
+              )}
+
+              {/* Expected Venture Advisory (future week where Thursday deposit hasn't landed yet) */}
+              {hasPendingVenture && (
+                <div className="flex items-center justify-between text-sky-600/90 font-medium border border-dashed border-sky-200 bg-sky-50/60 rounded-lg px-2 py-1">
+                  <span className="truncate pr-2">
+                    + Expected Venture{' '}
+                    <span className="text-[10px] text-sky-500">
+                      (est. {format(expectedVenturePayDate, 'EEE d MMM')})
+                    </span>
+                  </span>
+                  <span className="tabular-nums shrink-0 font-bold">
+                    ~+{fmt(pendingExpectedVenture)}
                   </span>
                 </div>
               )}
@@ -1471,10 +1617,16 @@ export default function FinanceBudget() {
             {isPastWeek ? 'Avg Daily Spend' : 'Daily Pace'}
           </p>
           <p className="text-slate-900 font-display font-black tabular-nums text-2xl sm:text-3xl leading-none">
-            {fmt(isPastWeek ? (essentialSpentThisWeek + effectiveFunSpent) / 7 : dailyPaceLine)}
+            {fmt(isFutureWeek ? expectedDailyPace : isPastWeek ? (essentialSpentThisWeek + effectiveFunSpent) / 7 : dailyPaceLine)}
           </p>
           <p className="text-[11px] text-slate-500 mt-1.5 font-medium">
-            {isFutureWeek ? 'planned / day' : isPastWeek ? 'actual avg / day' : 'target / day'}
+            {hasPendingVenture
+              ? `expected / day (${fmt(dailyPaceLine)} real)`
+              : isFutureWeek
+                ? 'planned / day'
+                : isPastWeek
+                  ? 'actual avg / day'
+                  : 'target / day'}
           </p>
         </div>
       </div>
@@ -1655,8 +1807,9 @@ export default function FinanceBudget() {
 
 
 
-      {/* === DAILY SPENDING TIMELINE === */}
-      <Card>
+      {/* === DAILY SPENDING TIMELINE + INCOME BREAKDOWN PIE CHART === */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <Card className="lg:col-span-7">
         <CardContent className="p-4 space-y-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2">
@@ -1820,11 +1973,146 @@ export default function FinanceBudget() {
             )}
             <div className="ml-auto flex items-center gap-1.5">
               <div className="w-3 h-0.5 bg-muted-foreground/40 rounded" />
-              <span>Pace: {fmt(dailyPaceLine)}/day</span>
+              <span>Pace: {fmt(isFutureWeek ? expectedDailyPace : dailyPaceLine)}/day</span>
             </div>
           </div>
         </CardContent>
       </Card>
+
+      {/* === WEEKLY INCOME BREAKDOWN PIE CHART === */}
+      <Card className="lg:col-span-5">
+        <CardContent className="p-4 flex flex-col justify-between h-full gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <PieChartIcon className="w-3.5 h-3.5 text-[#FF2EB8]" />
+              <p className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+                Income Breakdown
+              </p>
+            </div>
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-pink-50 text-[#FF2EB8] border border-pink-200/80 tabular-nums">
+              {hasPendingVenture ? `Est. ${fmt(weeklyIncomePieTotal)}` : fmt(weeklyIncomePieTotal)}
+            </span>
+          </div>
+
+          {weeklyIncomePieSlices.length > 0 ? (
+            <div className="flex items-center gap-3 sm:gap-4">
+              <div className="relative w-[132px] h-[132px] shrink-0">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={weeklyIncomePieSlices}
+                      dataKey="value"
+                      nameKey="name"
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={38}
+                      outerRadius={58}
+                      paddingAngle={weeklyIncomePieSlices.length > 1 ? 2.5 : 0}
+                      stroke="none"
+                    >
+                      {weeklyIncomePieSlices.map((slice, idx) => (
+                        <Cell
+                          key={`${slice.name}-${idx}`}
+                          fill={slice.color}
+                          fillOpacity={slice.pending ? 0.65 : 1}
+                          stroke={slice.pending ? '#0284c7' : 'none'}
+                          strokeDasharray={slice.pending ? '3 2' : undefined}
+                          strokeWidth={slice.pending ? 1.25 : 0}
+                        />
+                      ))}
+                    </Pie>
+                    <RechartsTooltip
+                      formatter={(val: number, name: string) => {
+                        const pct = weeklyIncomePieTotal > 0 ? Math.round((val / weeklyIncomePieTotal) * 100) : 0;
+                        return [`${fmt(val)} (${pct}%)`, name];
+                      }}
+                      contentStyle={{
+                        borderRadius: '10px',
+                        border: '1px solid #e2e8f0',
+                        fontSize: '11px',
+                        fontWeight: 600,
+                        padding: '6px 10px',
+                      }}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+                  <span className="text-xs font-black tabular-nums text-slate-900 leading-tight">
+                    {fmt(weeklyIncomePieTotal)}
+                  </span>
+                  <span className="text-[9px] font-semibold text-muted-foreground uppercase tracking-wider">
+                    {hasPendingVenture ? 'expected' : 'weekly'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex-1 min-w-0 space-y-2">
+                {weeklyIncomePieSlices.map((slice, idx) => {
+                  const pct = weeklyIncomePieTotal > 0 ? Math.round((slice.value / weeklyIncomePieTotal) * 100) : 0;
+                  return (
+                    <div key={`${slice.name}-${idx}`} className="flex items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={cn(
+                            "w-2.5 h-2.5 rounded-full shrink-0",
+                            slice.pending && "border border-dashed border-sky-600"
+                          )}
+                          style={{ backgroundColor: slice.color }}
+                        />
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-800 truncate leading-tight">
+                            {slice.name}
+                            {slice.pending && (
+                              <span className="ml-1 text-[9px] font-bold text-sky-600 uppercase">est.</span>
+                            )}
+                          </p>
+                          {slice.sublabel && (
+                            <p className="text-[10px] text-muted-foreground truncate leading-tight">
+                              {slice.sublabel}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0 tabular-nums">
+                        <p className="font-bold text-slate-900 leading-tight">
+                          {slice.pending ? `~${fmt(slice.value)}` : fmt(slice.value)}
+                        </p>
+                        <p className="text-[10px] text-muted-foreground leading-tight">{pct}%</p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="py-8 text-center text-xs text-muted-foreground">
+              No income sources recorded for this week.
+            </div>
+          )}
+
+          {(hasPendingVenture || boostAmount < -0.01 || snapshot.carryForwardDebt > 0.01) && (
+            <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-1 text-[10px] text-muted-foreground">
+              {hasPendingVenture && (
+                <span>
+                  <strong className="text-slate-700 tabular-nums">{fmt(totalWeeklyBudget)}</strong> real ·{' '}
+                  <strong className="text-sky-600 tabular-nums">~{fmt(pendingExpectedVenture)}</strong> pending Venture
+                </span>
+              )}
+              {boostAmount < -0.01 && (
+                <span className="text-[#FF2EB8] font-semibold tabular-nums">
+                  −{fmt(Math.abs(boostAmount))} mid-month pot save
+                </span>
+              )}
+              {snapshot.carryForwardDebt > 0.01 && (
+                <span className="text-rose-600 font-semibold tabular-nums">
+                  −{fmt(snapshot.carryForwardDebt)} carried debt
+                </span>
+              )}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+      </div>
 
       {/* === HOW THIS IS CALCULATED === */}
       {(() => {
