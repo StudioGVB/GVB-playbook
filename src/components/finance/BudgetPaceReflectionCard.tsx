@@ -208,8 +208,8 @@ export default function BudgetPaceReflectionCard({
     // 1. Current live week (shown as a small pill in header so finished 4 weeks stay apples-to-apples)
     const currentWeekLive = buildWeekRow(currentWeekStart, true);
 
-    // 2. Last 4 completed Mon–Sun weeks (chronological: oldest -> most recent)
-    const last4Weeks: WeekRow[] = [4, 3, 2, 1].map(offset =>
+    // 2. Last 4 completed Mon–Sun weeks (most recent first)
+    const last4Weeks: WeekRow[] = [1, 2, 3, 4].map(offset =>
       buildWeekRow(subWeeks(currentWeekStart, offset), false),
     );
 
@@ -218,7 +218,7 @@ export default function BudgetPaceReflectionCard({
     const w4Diff = Math.round((w4Allocated - w4Spent) * 100) / 100;
     const w4UnderCount = last4Weeks.filter(w => w.diff >= -0.01).length;
 
-    // 3. Prior 3 completed calendar months BEFORE the 4-week window
+    // 3. Prior 3 completed calendar months BEFORE the 4-week window (most recent first)
     // ISO-8601 Thursday of the oldest of the 4 weeks determines its dominant month,
     // ensuring zero overlap and zero skipped months regardless of day-of-month.
     const oldest4WeekStart = subWeeks(currentWeekStart, 4);
@@ -238,7 +238,7 @@ export default function BudgetPaceReflectionCard({
       return cat?.type === 'fixed';
     };
 
-    const prior3Months: MonthRow[] = [3, 2, 1].map(monthsBack => {
+    const prior3Months: MonthRow[] = [1, 2, 3].map(monthsBack => {
       const mDate = startOfMonth(subMonths(fourWeekDominantMonth, monthsBack));
       const mEnd = endOfMonth(mDate);
       const monthKey = format(mDate, 'yyyy-MM');
@@ -595,8 +595,8 @@ export default function BudgetPaceReflectionCard({
               </Badge>
             </div>
 
-            <div className="space-y-3">
-              {last4Weeks.map(w => {
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {last4Weeks.map((w, idx) => {
                 const isUnder = w.diff >= -0.01;
                 const maxScale = Math.max(w.allocated, w.spent, 1);
                 const spentPct = Math.min(100, (w.spent / maxScale) * 100);
@@ -605,65 +605,89 @@ export default function BudgetPaceReflectionCard({
                 return (
                   <div
                     key={w.weekKey}
-                    className="p-3 rounded-xl bg-white border border-slate-200/70 shadow-2xs space-y-2"
+                    className={`p-4 rounded-2xl bg-white border shadow-2xs flex flex-col justify-between min-h-[168px] transition-all ${
+                      idx === 0
+                        ? 'border-violet-200/90 ring-1 ring-violet-100'
+                        : 'border-slate-200/80'
+                    }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-xs font-display font-bold text-slate-900">
+                    {/* Top row: Date + badges */}
+                    <div className="flex items-start justify-between gap-1.5">
+                      <div className="min-w-0">
+                        <span className="text-xs font-display font-bold text-slate-900 block truncate">
                           {w.rangeLabel}
                         </span>
-                        {w.isHoliday && (
-                          <Badge
-                            variant="outline"
-                            className="text-[9px] px-1.5 py-0 bg-sky-50 text-sky-700 border-sky-200 flex items-center gap-0.5"
-                            title={w.tripName || 'Holiday week'}
-                          >
-                            <Plane className="w-2.5 h-2.5" />
-                            Trip
-                          </Badge>
+                        {idx === 0 && (
+                          <span className="text-[10px] font-semibold text-violet-600">
+                            Most recent
+                          </span>
                         )}
                       </div>
-                      <span
-                        className={`text-xs font-display font-bold tabular-nums flex items-center gap-0.5 ${
+                      {w.isHoliday && (
+                        <Badge
+                          variant="outline"
+                          className="text-[9px] px-1.5 py-0 bg-sky-50 text-sky-700 border-sky-200 flex items-center gap-0.5 shrink-0"
+                          title={w.tripName || 'Holiday week'}
+                        >
+                          <Plane className="w-2.5 h-2.5" />
+                          Trip
+                        </Badge>
+                      )}
+                    </div>
+
+                    {/* Center hero: Saved / Over amount */}
+                    <div className="my-2.5">
+                      <div
+                        className={`text-xl font-display font-black tabular-nums leading-tight flex items-center gap-1 ${
                           isUnder ? 'text-emerald-600' : 'text-rose-600'
                         }`}
                       >
                         {isUnder ? (
-                          <TrendingDown className="w-3 h-3" />
+                          <TrendingDown className="w-4 h-4 shrink-0" />
                         ) : (
-                          <TrendingUp className="w-3 h-3" />
+                          <TrendingUp className="w-4 h-4 shrink-0" />
                         )}
-                        {isUnder
-                          ? `+${fmtExact(Math.abs(w.diff))} saved`
-                          : `−${fmtExact(Math.abs(w.diff))} over`}
-                      </span>
-                    </div>
-
-                    {/* Visual Spent vs Allocated Bar */}
-                    <div className="relative h-2.5 rounded-full bg-slate-100 overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-all ${
-                          isUnder ? 'bg-emerald-500' : 'bg-rose-500'
+                        <span>
+                          {isUnder
+                            ? `+${fmtExact(Math.abs(w.diff))}`
+                            : `−${fmtExact(Math.abs(w.diff))}`}
+                        </span>
+                      </div>
+                      <span
+                        className={`text-[10px] font-bold uppercase tracking-wider ${
+                          isUnder ? 'text-emerald-700/80' : 'text-rose-700/80'
                         }`}
-                        style={{ width: `${spentPct}%` }}
-                      />
-                      {!isUnder && w.allocated > 0 && (
-                        <div
-                          className="absolute top-0 bottom-0 w-0.5 bg-slate-900/80"
-                          style={{ left: `${allocMarkerPct}%` }}
-                          title={`Allocated budget: ${fmtExact(w.allocated)}`}
-                        />
-                      )}
+                      >
+                        {isUnder ? 'saved vs budget' : 'over budget'}
+                      </span>
                     </div>
 
-                    <div className="flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
-                      <span>
-                        Spent <strong className="text-slate-800">{fmtExact(w.spent)}</strong> of{' '}
-                        {fmtExact(w.allocated)}
-                      </span>
-                      <span className="text-[10px] text-slate-400">
+                    {/* Bottom: Progress bar + figures */}
+                    <div className="space-y-1.5">
+                      <div className="relative h-2 rounded-full bg-slate-100 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            isUnder ? 'bg-emerald-500' : 'bg-rose-500'
+                          }`}
+                          style={{ width: `${spentPct}%` }}
+                        />
+                        {!isUnder && w.allocated > 0 && (
+                          <div
+                            className="absolute top-0 bottom-0 w-0.5 bg-slate-900/80"
+                            style={{ left: `${allocMarkerPct}%` }}
+                            title={`Allocated budget: ${fmtExact(w.allocated)}`}
+                          />
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
+                        <span>
+                          <strong className="text-slate-800">{fmtExact(w.spent)}</strong> /{' '}
+                          {fmtExact(w.allocated)}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-slate-400 tabular-nums">
                         Ess {fmt(w.essentialSpent)} · Fun {fmt(w.funSpent)}
-                      </span>
+                      </div>
                     </div>
                   </div>
                 );
@@ -672,84 +696,107 @@ export default function BudgetPaceReflectionCard({
           </div>
 
           {/* RIGHT: PRIOR 3 MONTHS */}
-          <div className="rounded-2xl border border-slate-200/80 bg-slate-50/40 p-4 sm:p-5 space-y-3.5 flex flex-col justify-between">
-            <div className="space-y-3.5">
-              <div className="flex items-center justify-between border-b border-slate-200/70 pb-2.5">
-                <div>
-                  <h3 className="text-xs font-display font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-pink-600" />
-                    Prior 3 Months (Monthly View)
-                  </h3>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Full-month variable spend vs. monthly allowance
-                  </p>
-                </div>
-                <Badge
-                  variant="outline"
-                  className={`text-[11px] font-bold tabular-nums ${
-                    threeMonthTotals.diff >= 0
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      : 'bg-rose-50 text-rose-700 border-rose-200'
-                  }`}
-                >
-                  {threeMonthTotals.diff >= 0
-                    ? `+${fmt(threeMonthTotals.diff)} saved`
-                    : `−${fmt(Math.abs(threeMonthTotals.diff))} over`}
-                </Badge>
+          <div className="rounded-2xl border border-slate-200/80 bg-slate-50/40 p-4 sm:p-5 space-y-3.5">
+            <div className="flex items-center justify-between border-b border-slate-200/70 pb-2.5">
+              <div>
+                <h3 className="text-xs font-display font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-pink-600" />
+                  Prior 3 Months (Monthly View)
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Full-month variable spend vs. monthly allowance
+                </p>
               </div>
+              <Badge
+                variant="outline"
+                className={`text-[11px] font-bold tabular-nums ${
+                  threeMonthTotals.diff >= 0
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-rose-50 text-rose-700 border-rose-200'
+                }`}
+              >
+                {threeMonthTotals.diff >= 0
+                  ? `+${fmt(threeMonthTotals.diff)} saved`
+                  : `−${fmt(Math.abs(threeMonthTotals.diff))} over`}
+              </Badge>
+            </div>
 
-              <div className="space-y-3">
-                {prior3Months.map(m => {
-                  if (!m.hasData) {
-                    return (
-                      <div
-                        key={m.monthKey}
-                        className="p-3.5 rounded-xl bg-white/70 border border-dashed border-slate-200 flex items-center justify-between text-xs text-slate-400"
-                      >
-                        <span className="font-display font-bold text-slate-500">{m.fullLabel}</span>
-                        <span>No tracked spending data</span>
-                      </div>
-                    );
-                  }
-
-                  const isUnder = m.diff >= -0.01;
-                  const maxScale = Math.max(m.allocated, m.spent, 1);
-                  const spentPct = Math.min(100, (m.spent / maxScale) * 100);
-                  const allocMarkerPct = Math.min(100, (m.allocated / maxScale) * 100);
-                  const pctOfBudget = m.allocated > 0 ? Math.round((m.spent / m.allocated) * 100) : 0;
-
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {prior3Months.map((m, idx) => {
+                if (!m.hasData) {
                   return (
                     <div
                       key={m.monthKey}
-                      className="p-3.5 rounded-xl bg-white border border-slate-200/70 shadow-2xs space-y-2"
+                      className="p-4 rounded-2xl bg-white/70 border border-dashed border-slate-200 flex flex-col justify-between min-h-[168px] text-xs text-slate-400"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-display font-bold text-slate-900">
-                            {m.fullLabel}
+                      <span className="font-display font-bold text-slate-500">{m.fullLabel}</span>
+                      <span className="text-[11px]">No tracked spending data</span>
+                    </div>
+                  );
+                }
+
+                const isUnder = m.diff >= -0.01;
+                const maxScale = Math.max(m.allocated, m.spent, 1);
+                const spentPct = Math.min(100, (m.spent / maxScale) * 100);
+                const allocMarkerPct = Math.min(100, (m.allocated / maxScale) * 100);
+                const pctOfBudget = m.allocated > 0 ? Math.round((m.spent / m.allocated) * 100) : 0;
+
+                return (
+                  <div
+                    key={m.monthKey}
+                    className={`p-4 rounded-2xl bg-white border shadow-2xs flex flex-col justify-between min-h-[168px] transition-all ${
+                      idx === 0
+                        ? 'border-pink-200/90 ring-1 ring-pink-100/80'
+                        : 'border-slate-200/80'
+                    }`}
+                  >
+                    {/* Top row: Month + % used */}
+                    <div className="flex items-start justify-between gap-1.5">
+                      <div className="min-w-0">
+                        <span className="text-xs font-display font-bold text-slate-900 block truncate">
+                          {m.fullLabel}
+                        </span>
+                        {idx === 0 && (
+                          <span className="text-[10px] font-semibold text-pink-600">
+                            Most recent
                           </span>
-                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 tabular-nums">
-                            {pctOfBudget}% used
-                          </span>
-                        </div>
-                        <span
-                          className={`text-xs font-display font-bold tabular-nums flex items-center gap-0.5 ${
-                            isUnder ? 'text-emerald-600' : 'text-rose-600'
-                          }`}
-                        >
-                          {isUnder ? (
-                            <TrendingDown className="w-3 h-3" />
-                          ) : (
-                            <TrendingUp className="w-3 h-3" />
-                          )}
+                        )}
+                      </div>
+                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 tabular-nums shrink-0">
+                        {pctOfBudget}% used
+                      </span>
+                    </div>
+
+                    {/* Center hero: Saved / Over */}
+                    <div className="my-2.5">
+                      <div
+                        className={`text-xl font-display font-black tabular-nums leading-tight flex items-center gap-1 ${
+                          isUnder ? 'text-emerald-600' : 'text-rose-600'
+                        }`}
+                      >
+                        {isUnder ? (
+                          <TrendingDown className="w-4 h-4 shrink-0" />
+                        ) : (
+                          <TrendingUp className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>
                           {isUnder
-                            ? `+${fmt(Math.abs(m.diff))} saved`
-                            : `−${fmt(Math.abs(m.diff))} over`}
+                            ? `+${fmt(Math.abs(m.diff))}`
+                            : `−${fmt(Math.abs(m.diff))}`}
                         </span>
                       </div>
+                      <span
+                        className={`text-[10px] font-bold uppercase tracking-wider ${
+                          isUnder ? 'text-emerald-700/80' : 'text-rose-700/80'
+                        }`}
+                      >
+                        {isUnder ? 'saved that month' : 'over allowance'}
+                      </span>
+                    </div>
 
-                      {/* Visual Spent vs Allocated Bar */}
-                      <div className="relative h-3 rounded-full bg-slate-100 overflow-hidden">
+                    {/* Bottom: Progress bar + figures */}
+                    <div className="space-y-1.5">
+                      <div className="relative h-2 rounded-full bg-slate-100 overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all ${
                             isUnder ? 'bg-emerald-500' : 'bg-rose-500'
@@ -764,43 +811,64 @@ export default function BudgetPaceReflectionCard({
                           />
                         )}
                       </div>
-
-                      <div className="flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
-                        <span>
-                          Spent <strong className="text-slate-800">{fmt(m.spent)}</strong> of{' '}
-                          {fmt(m.allocated)} allocated
-                        </span>
-                        <span className="text-[10px] text-slate-400">
-                          Ess {fmt(m.essentialSpent)} · Fun {fmt(m.funSpent)}
-                        </span>
+                      <div className="text-[11px] text-slate-500 tabular-nums">
+                        <strong className="text-slate-800">{fmt(m.spent)}</strong> of{' '}
+                        {fmt(m.allocated)}
+                      </div>
+                      <div className="text-[10px] text-slate-400 tabular-nums">
+                        Ess {fmt(m.essentialSpent)} · Fun {fmt(m.funSpent)}
                       </div>
                     </div>
-                  );
-                })}
-              </div>
-            </div>
+                  </div>
+                );
+              })}
 
-            {/* Bottom Takeaway Note */}
-            <div className="p-3 rounded-xl bg-white border border-slate-200/80 text-[11px] text-slate-600 leading-relaxed">
-              {combinedSummary.diff >= 20 ? (
-                <span>
-                  <strong className="text-emerald-700">Consistent extra saver:</strong> Across these{' '}
-                  {combinedSummary.totalPeriods} periods, you spent{' '}
-                  <strong className="text-slate-900">{fmt(combinedSummary.diff)} less</strong> than your
-                  allocated living budget — extra cash kept on top of your scheduled saving pots.
-                </span>
-              ) : combinedSummary.diff <= -20 ? (
-                <span>
-                  <strong className="text-rose-700">Slightly over living budget:</strong> Variable spend ran{' '}
-                  <strong className="text-slate-900">{fmt(Math.abs(combinedSummary.diff))} above</strong>{' '}
-                  your allocated allowance across these {combinedSummary.totalPeriods} periods.
-                </span>
-              ) : (
-                <span>
-                  <strong className="text-slate-900">Dialled in:</strong> Your actual variable spending is
-                  matching your allocated living budget almost pound-for-pound.
-                </span>
-              )}
+              {/* 4th Square Tile: Overall Consistency Takeaway */}
+              <div
+                className={`p-4 rounded-2xl border flex flex-col justify-between min-h-[168px] ${
+                  combinedSummary.diff >= 20
+                    ? 'bg-emerald-50/70 border-emerald-200/80'
+                    : combinedSummary.diff <= -20
+                    ? 'bg-rose-50/70 border-rose-200/80'
+                    : 'bg-white border-slate-200/80'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    Overall Pace
+                  </span>
+                  <VerdictIcon
+                    className={`w-4 h-4 shrink-0 ${
+                      combinedSummary.diff >= 20
+                        ? 'text-emerald-600'
+                        : combinedSummary.diff <= -20
+                        ? 'text-rose-600'
+                        : 'text-sky-600'
+                    }`}
+                  />
+                </div>
+                <div className="my-2">
+                  <span
+                    className={`text-xl font-display font-black tabular-nums block ${
+                      combinedSummary.diff >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                    }`}
+                  >
+                    {combinedSummary.diff >= 0
+                      ? `+${fmt(combinedSummary.diff)}`
+                      : `−${fmt(Math.abs(combinedSummary.diff))}`}
+                  </span>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    {combinedSummary.totalUnderPeriods}/{combinedSummary.totalPeriods} periods under
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-600 leading-snug">
+                  {combinedSummary.diff >= 20
+                    ? 'Consistently saving extra on top of scheduled pots.'
+                    : combinedSummary.diff <= -20
+                    ? 'Variable spend has run above your living allowance.'
+                    : 'Spending is matching your living budget closely.'}
+                </p>
+              </div>
             </div>
           </div>
         </div>
