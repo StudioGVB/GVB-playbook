@@ -396,8 +396,6 @@ export default function FinanceMonthly() {
     });
   }, [dedupedAllTxns, trips, finance.goals, monthStart, monthEnd, finance.convertToBase]);
 
-  const tripSpentMonth = monthPoolSpend.totalTripSpend;
-
   const variableSpent = essentialSpent + funSpent;
   const totalSpent = variableSpent + fixedSpent;
   const netProfit = incomeTotal - totalSpent;
@@ -1340,22 +1338,6 @@ export default function FinanceMonthly() {
         {/* TAB 1: MONTHLY TRACKER & SPEND                            */}
         {/* ========================================================= */}
         <TabsContent value="overview" className="mt-5 space-y-6 focus-visible:outline-none">
-
-          {tripSpentMonth > 0 && (
-            <div className="rounded-2xl border border-sky-200 bg-sky-50/80 dark:bg-sky-950/30 dark:border-sky-800/60 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-7 h-7 rounded-lg bg-sky-500/15 text-sky-600 flex items-center justify-center shrink-0">
-                  <Plane className="w-4 h-4" />
-                </div>
-                <p className="text-sky-950 dark:text-sky-100 leading-snug">
-                  <strong className="font-bold">{fmt(tripSpentMonth)}</strong> in holiday spend this month is isolated to your Travel Pool (excluded from normal living spend below).
-                </p>
-              </div>
-              <Button asChild variant="outline" size="sm" className="h-7 text-xs border-sky-300 text-sky-800 hover:bg-sky-100 shrink-0 w-fit">
-                <Link to="/travel/trips">View Trip Report →</Link>
-              </Button>
-            </div>
-          )}
 
           {/* BLOCK 1: THE MONTHLY EQUATION STRIP (Numbers strictly add up!) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
