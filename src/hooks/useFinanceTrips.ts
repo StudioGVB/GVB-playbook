@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useContext } from 'react';
+import { useState, useEffect, useCallback, useContext, useRef } from 'react';
 import { FinanceContext } from '@/contexts/FinanceContext';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
@@ -34,12 +34,14 @@ export function useFinanceTripsState() {
   const { user } = useAuth();
   const [trips, setTrips] = useState<FinanceTrip[]>([]);
   const [loading, setLoading] = useState(true);
+  const mutationVersionRef = useRef(0);
 
-  const fetch = useCallback(async (silent = false) => {
+  const fetch = useCallback(async (silent = false, expectedVersion?: number) => {
     if (!user) {
       setLoading(false);
       return;
     }
+    const fetchVersion = expectedVersion ?? mutationVersionRef.current;
     if (!silent) setLoading(true);
     try {
       const { data, error } = await supabase
@@ -48,7 +50,10 @@ export function useFinanceTripsState() {
         .eq('user_id', user.id)
         .order('start_date', { ascending: true, nullsFirst: false });
       if (error) throw error;
-      setTrips((data || []) as any);
+      // Ignore stale responses if a newer optimistic mutation started while this fetch was in flight
+      if (fetchVersion === mutationVersionRef.current) {
+        setTrips((data || []) as any);
+      }
     } catch (err) {
       console.error('Trips fetch error', err);
     } finally {
@@ -60,6 +65,7 @@ export function useFinanceTripsState() {
 
   const createTrip = async (name = 'New Trip'): Promise<FinanceTrip | null> => {
     if (!user) return null;
+    const version = ++mutationVersionRef.current;
     const { data, error } = await supabase
       .from('finance_trips' as any)
       .insert({
@@ -71,11 +77,12 @@ export function useFinanceTripsState() {
       .single();
     if (error) { toast.error('Failed to create trip'); return null; }
     toast.success('Trip created');
-    await fetch(true);
+    await fetch(true, version);
     return data as any;
   };
 
   const updateTrip = async (id: string, updates: Partial<Omit<FinanceTrip, 'id' | 'user_id' | 'created_at' | 'updated_at'>>, silent = false) => {
+    const version = ++mutationVersionRef.current;
     // Optimistically update local state so popovers & inline controls stay responsive without remounting
     setTrips(prev => prev.map(t => (t.id === id ? { ...t, ...updates } : t)));
     const { error } = await supabase
@@ -84,11 +91,11 @@ export function useFinanceTripsState() {
       .eq('id', id);
     if (error) {
       toast.error('Failed to update trip');
-      await fetch(true);
+      await fetch(true, version);
       return;
     }
     if (!silent) toast.success('Trip saved');
-    await fetch(true);
+    await fetch(true, version);
   };
 
   const deleteTrip = async (id: string): Promise<boolean> => {

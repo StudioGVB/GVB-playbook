@@ -43,31 +43,41 @@ function buildTripWeekKeys(trips: TripRow[]): Set<string> {
   return keys;
 }
 
-export function useWeekTypesState() {
+export function useWeekTypesState(externalTrips?: TripRow[]) {
   const { user } = useAuth();
   const [weekTypes, setWeekTypes] = useState<WeekTypeRecord[]>([]);
-  const [trips, setTrips] = useState<TripRow[]>([]);
+  const [fallbackTrips, setFallbackTrips] = useState<TripRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const hasExternalTrips = externalTrips !== undefined;
 
   const fetchAll = useCallback(async () => {
     if (!user) {
       setLoading(false);
       return;
     }
-    const [wtRes, tripRes] = await Promise.all([
-      supabase.from('finance_week_types' as any).select('*').eq('user_id', user.id).order('week_start', { ascending: false }),
-      supabase.from('finance_trips' as any).select('id, name, start_date, end_date, notes').eq('user_id', user.id),
-    ]);
+    const wtRes = await supabase
+      .from('finance_week_types' as any)
+      .select('*')
+      .eq('user_id', user.id)
+      .order('week_start', { ascending: false });
     if (wtRes.error) console.error('Week types fetch error', wtRes.error);
     else setWeekTypes((wtRes.data || []) as any);
-    if (tripRes.error) console.error('Trips fetch error', tripRes.error);
-    else setTrips((tripRes.data || []) as any);
+
+    if (!hasExternalTrips) {
+      const tripRes = await supabase
+        .from('finance_trips' as any)
+        .select('id, name, start_date, end_date, notes')
+        .eq('user_id', user.id);
+      if (tripRes.error) console.error('Trips fetch error', tripRes.error);
+      else setFallbackTrips((tripRes.data || []) as any);
+    }
     setLoading(false);
-  }, [user]);
+  }, [user, hasExternalTrips]);
 
   useEffect(() => { fetchAll(); }, [fetchAll]);
 
-  const tripWeekKeys = useMemo(() => buildTripWeekKeys(trips), [trips]);
+  const effectiveTrips = externalTrips ?? fallbackTrips;
+  const tripWeekKeys = useMemo(() => buildTripWeekKeys(effectiveTrips), [effectiveTrips]);
 
   const getWeekType = useCallback((weekStart: Date): WeekType => {
     const key = format(startOfWeek(weekStart, { weekStartsOn: 1 }), 'yyyy-MM-dd');

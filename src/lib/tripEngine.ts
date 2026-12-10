@@ -233,38 +233,80 @@ export function isTripActiveOnDate(date: Date, trip: FinanceTrip): boolean {
   return !excluded.has(format(d, 'yyyy-MM-dd'));
 }
 
+const UK_PARTS_FORMATTER = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/London',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+/** Extracts YYYY-MM-DD and minutes-since-midnight in Europe/London living time */
+function getUkDateParts(date: Date): { dateKey: string; minutes: number } {
+  const parts = UK_PARTS_FORMATTER.formatToParts(date);
+  let year = '2026';
+  let month = '01';
+  let day = '01';
+  let hour = 0;
+  let minute = 0;
+  for (const p of parts) {
+    if (p.type === 'year') year = p.value;
+    else if (p.type === 'month') month = p.value;
+    else if (p.type === 'day') day = p.value;
+    else if (p.type === 'hour') hour = parseInt(p.value === '24' ? '0' : p.value, 10) || 0;
+    else if (p.type === 'minute') minute = parseInt(p.value, 10) || 0;
+  }
+  return { dateKey: `${year}-${month}-${day}`, minutes: hour * 60 + minute };
+}
+
+/**
+ * Returns false for date-only strings ("2026-12-11") and synthetic midnight-UTC placeholders
+ * ("2026-12-11T00:00:00Z" / "2026-12-11T00:00:00.000Z" / "2026-12-11T00:00:00+00:00") created by
+ * manual date pickers or CSV imports where no real clock time was recorded.
+ */
+function hasExplicitTimestampTime(rawTimestamp?: string | Date | null): boolean {
+  if (rawTimestamp == null) return true;
+  if (rawTimestamp instanceof Date) return true;
+  const s = String(rawTimestamp).trim();
+  if (!/T\d{2}:\d{2}/.test(s) && !/\d{2}:\d{2}/.test(s)) return false;
+  if (/^\d{4}-\d{2}-\d{2}[T ]00:00:00(?:\.0+)?(?:Z|[+-]00:?00)?$/i.test(s)) return false;
+  return true;
+}
+
 /**
  * True if a specific date+time (e.g. a bank transaction timestamp or `new Date()`) falls inside a trip's
- * active window, respecting both `excluded_dates` and optional `start_time` / `end_time`.
+ * active window, respecting both `excluded_dates` and optional `start_time` / `end_time` in UK local time.
  */
 export function isTripActiveAtDateTime(
   dateTime: Date,
   trip: FinanceTrip,
   rawTimestamp?: string | Date | null,
 ): boolean {
-  if (!isTripActiveOnDate(dateTime, trip)) return false;
+  const sKey = trip.start_date ? String(trip.start_date).slice(0, 10) : null;
+  const eKey = trip.end_date ? String(trip.end_date).slice(0, 10) : null;
+  if (!sKey || !eKey || !DATE_KEY_RE.test(sKey) || !DATE_KEY_RE.test(eKey)) return false;
+
+  const { dateKey, minutes: txMin } = getUkDateParts(dateTime);
+  if (dateKey < sKey || dateKey > eKey) return false;
 
   const meta = parseTripScheduleMeta(trip.notes);
+  if (meta.excluded_dates.includes(dateKey)) return false;
+
   const startMin = parseTimeToMinutes(meta.start_time);
   const endMin = parseTimeToMinutes(meta.end_time);
   if (startMin === null && endMin === null) return true;
 
-  // Date-only strings without an explicit time (e.g. "2026-12-11") match the full day
-  if (typeof rawTimestamp === 'string' && !/T\d{2}:\d{2}/.test(rawTimestamp) && !/\d{2}:\d{2}/.test(rawTimestamp)) {
+  // Date-only strings or midnight-UTC placeholders match the full calendar day
+  if (!hasExplicitTimestampTime(rawTimestamp)) {
     return true;
   }
 
-  const s = parseLocalDateOnly(trip.start_date);
-  const e = parseLocalDateOnly(trip.end_date);
-  if (!s || !e) return false;
-
-  const d = new Date(dateTime.getFullYear(), dateTime.getMonth(), dateTime.getDate());
-  const txMin = dateTime.getHours() * 60 + dateTime.getMinutes();
-
-  if (startMin !== null && isSameDay(d, s) && txMin < startMin) {
+  if (startMin !== null && dateKey === sKey && txMin < startMin) {
     return false;
   }
-  if (endMin !== null && isSameDay(d, e) && txMin > endMin) {
+  if (endMin !== null && dateKey === eKey && txMin > endMin) {
     return false;
   }
   return true;
@@ -542,15 +584,12 @@ export function computeTripPoolStats(params: {
       unsettledTransactions.push(tx);
     }
 
-    const hasExplicitTime =
-      typeof tx.posted_at !== 'string' ||
-      /T\d{2}:\d{2}/.test(tx.posted_at) ||
-      /\d{2}:\d{2}/.test(tx.posted_at);
-    const txMin = txDateTime.getHours() * 60 + txDateTime.getMinutes();
+    const { dateKey: txDateKey, minutes: txMin } = getUkDateParts(txDateTime);
+    const startKey = trip.start_date ? String(trip.start_date).slice(0, 10) : null;
     const isBeforeStart =
-      Boolean(start) &&
-      (txDate < start! ||
-        (isSameDay(txDate, start!) && startMin !== null && hasExplicitTime && txMin < startMin));
+      Boolean(startKey) &&
+      (txDateKey < startKey! ||
+        (txDateKey === startKey! && startMin !== null && hasExplicitTimestampTime(tx.posted_at) && txMin < startMin));
 
     if (isBeforeStart) {
       preTripSpent += net;

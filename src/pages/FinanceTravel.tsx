@@ -1,4 +1,5 @@
 import { useMemo, useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,8 +10,8 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
-import { Plane, Calendar as CalendarIcon, Wallet, TrendingDown, Check, Trash2, Plus, Pencil, Receipt, History as HistoryIcon, Eye, Sparkles, Clock, Home as HomeIcon, X } from 'lucide-react';
-import { format, differenceInCalendarDays, addDays } from 'date-fns';
+import { Plane, Calendar as CalendarIcon, Wallet, TrendingDown, Check, Trash2, Plus, Pencil, Receipt, History as HistoryIcon, Eye, Sparkles, Clock, Home as HomeIcon, X, Flame, Gauge, AlertTriangle } from 'lucide-react';
+import { format, differenceInCalendarDays, addDays, startOfWeek } from 'date-fns';
 import { useFinanceData } from '@/hooks/useFinanceData';
 import { useFinanceAssumptions } from '@/hooks/useFinanceAssumptions';
 import { useFixedExpenses } from '@/hooks/useFixedExpenses';
@@ -18,8 +19,8 @@ import { useWeeklyBoosts } from '@/hooks/useWeeklyBoosts';
 import { useWeekTypes } from '@/hooks/useWeekTypes';
 import { useFinanceTrips, type FinanceTrip, type TripChecklistItem } from '@/hooks/useFinanceTrips';
 import { useIsMobile } from '@/hooks/use-mobile';
-import { computePolicySnapshot } from '@/lib/policyEngine';
-import { buildTripNotesWithSchedule, computeTripPoolStats, getTripStatus, parseLocalDateOnly, parseTripScheduleMeta } from '@/lib/tripEngine';
+import { computePolicySnapshot, computeWeekVariableSpend } from '@/lib/policyEngine';
+import { buildTripNotesWithSchedule, computeTripPoolStats, computeTripPacingAdvice, getTripStatus, parseLocalDateOnly, parseTripScheduleMeta } from '@/lib/tripEngine';
 import { isGoalArchived } from '@/lib/goalArchive';
 import { formatCurrency } from '@/lib/financeUtils';
 import { cn } from '@/lib/utils';
@@ -43,6 +44,8 @@ const DEFAULT_CHECKLIST: TripChecklistItem[] = [
 export default function FinanceTravel() {
   const finance = useFinanceData();
   const isMobile = useIsMobile();
+  const [searchParams] = useSearchParams();
+  const requestedTripId = searchParams.get('trip');
   const { assumptions, loading: assumptionsLoading } = useFinanceAssumptions();
   const { monthlyTotalInternal: fixedExpensesMonthly, monthlyTotal: fixedExpensesMonthlyAll } = useFixedExpenses();
   const { totalBoostThisWeek } = useWeeklyBoosts();
@@ -110,16 +113,28 @@ export default function FinanceTravel() {
 
   const [showPast, setShowPast] = useState(false);
 
-  // Auto-open past trips section if there are no current trips OR an unsettled past trip needs review
+  // Auto-open past trips section if there are no current trips, an unsettled past trip needs review, or a past trip was deep-linked
   useEffect(() => {
-    if (currentTrips.length === 0 || hasUnsettledPastTrip) {
+    const requestedIsPast = Boolean(requestedTripId && pastTrips.some(t => t.id === requestedTripId));
+    if (currentTrips.length === 0 || hasUnsettledPastTrip || requestedIsPast) {
       setShowPast(true);
     }
-  }, [currentTrips.length, hasUnsettledPastTrip]);
+  }, [currentTrips.length, hasUnsettledPastTrip, requestedTripId, pastTrips]);
+
+  // Honor ?trip= deep link whenever trips load or param changes
+  useEffect(() => {
+    if (requestedTripId && trips.some(t => t.id === requestedTripId)) {
+      setActiveTabId(requestedTripId);
+    }
+  }, [requestedTripId, trips]);
 
   // Pick a default tab once trips load
   useEffect(() => {
     if (!activeTabId && trips.length > 0) {
+      if (requestedTripId && trips.some(t => t.id === requestedTripId)) {
+        setActiveTabId(requestedTripId);
+        return;
+      }
       const active = currentTrips.find(t => getTripStatus(t) === 'active');
       const upcoming = currentTrips
         .filter(t => getTripStatus(t) === 'upcoming')
@@ -127,7 +142,7 @@ export default function FinanceTravel() {
       const unsettledPast = pastTrips.find(t => pastTripSummaries.get(t.id)?.needsSettlement);
       setActiveTabId(active?.id || upcoming?.id || currentTrips[0]?.id || unsettledPast?.id || pastTrips[0]?.id || null);
     }
-  }, [trips, currentTrips, pastTrips, pastTripSummaries, activeTabId]);
+  }, [trips, currentTrips, pastTrips, pastTripSummaries, activeTabId, requestedTripId]);
 
   const handleNewTrip = async () => {
     const created = await createTrip(`Trip ${trips.length + 1}`);
@@ -447,6 +462,19 @@ function TripPanel({
 
   const handleTimeChange = async (field: 'start_time' | 'end_time', rawVal: string) => {
     const val = rawVal.trim() ? rawVal.trim() : null;
+    const candidateStart = field === 'start_time' ? val : scheduleMeta.start_time;
+    const candidateEnd = field === 'end_time' ? val : scheduleMeta.end_time;
+    if (
+      trip.start_date &&
+      trip.end_date &&
+      trip.start_date.slice(0, 10) === trip.end_date.slice(0, 10) &&
+      candidateStart &&
+      candidateEnd &&
+      candidateEnd < candidateStart
+    ) {
+      toast.error('Return time must be after leave time on a single-day trip');
+      return;
+    }
     const nextNotes = buildTripNotesWithSchedule(
       trip.notes,
       { [field]: val },
@@ -874,6 +902,7 @@ function TripPanel({
           goal={linkedGoal}
           stats={stats}
           baseCurrency={baseCurrency}
+          onUpdateTrip={onUpdate}
         />
       )}
 
@@ -1033,7 +1062,7 @@ function TripPanel({
                       </div>
                     </div>
                     {linkedGoal && poolAmount > 0 && (
-                      <div className="flex items-start gap-5 sm:gap-6 pt-3 sm:pt-0 border-t sm:border-t-0 border-sky-200/60">
+                      <div className="flex items-start gap-5 sm:gap-6 pt-3 sm:pt-0 border-t sm:border-t-0 border-sky-200/60 flex-wrap">
                         <div className="sm:text-right space-y-1">
                           <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/70">Remaining</p>
                           <p className={cn('text-2xl font-black tabular-nums', stats.overspentAmount > 0 ? 'text-amber-600' : 'text-foreground')}>
@@ -1042,13 +1071,15 @@ function TripPanel({
                           <p className="text-xs text-muted-foreground tabular-nums">{poolPctUsed.toFixed(0)}% used ({fmt(poolSpent)})</p>
                         </div>
                         <div className="sm:text-right space-y-1 pl-5 sm:pl-6 border-l border-border/60">
-                          <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/70">Today's target</p>
-                          <p className="text-2xl font-black tabular-nums text-emerald-600">{fmt(perDayRemaining)}</p>
+                          <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/70">Left today</p>
+                          <p className={cn('text-2xl font-black tabular-nums', stats.todayLeft < -0.005 ? 'text-amber-600' : 'text-emerald-600')}>
+                            {stats.todayLeft < -0.005 ? `−${fmt(Math.abs(stats.todayLeft))}` : fmt(stats.todayLeft)}
+                          </p>
                           <p className="text-xs text-muted-foreground tabular-nums">
-                            {stats.daysRemaining}d left
+                            of {fmt(perDayRemaining)}/d · {stats.daysRemaining}d left
                             {Math.abs(perDayDelta) > 0.5 && (
                               <span className={cn('ml-1', perDayDelta > 0 ? 'text-emerald-600' : 'text-destructive')}>
-                                ({perDayDelta > 0 ? '+' : ''}{fmt(perDayDelta)} vs plan)
+                                ({perDayDelta > 0 ? '+' : ''}{fmt(perDayDelta)})
                               </span>
                             )}
                           </p>
@@ -1058,6 +1089,49 @@ function TripPanel({
                   </div>
                 </CardContent>
               </Card>
+
+              {/* Pacing Advisor (matches Holiday Hub on Home) */}
+              {(() => {
+                const weekSpend = computeWeekVariableSpend(
+                  transactions,
+                  categories,
+                  startOfWeek(new Date(), { weekStartsOn: 1 }),
+                  allTrips,
+                  goals,
+                  convertToBase,
+                );
+                const weeklyBudgetTotal = (snapshot.weeklyEssentialBudget || 0) + (snapshot.weeklyFunBudget || 0);
+                const weeklyBackupRemaining = Math.max(0, Math.round((weeklyBudgetTotal - weekSpend.totalSpent) * 100) / 100);
+                const advice = computeTripPacingAdvice({
+                  stats,
+                  weeklyBackupRemaining,
+                  fmt,
+                });
+                if (!advice) return null;
+                const styles = {
+                  celebrate: { wrapper: 'border-fuchsia-200/90 bg-fuchsia-50/70', badge: 'bg-fuchsia-600 text-white', Icon: Sparkles },
+                  good: { wrapper: 'border-emerald-200/90 bg-emerald-50/70', badge: 'bg-emerald-600 text-white', Icon: TrendingDown },
+                  neutral: { wrapper: 'border-sky-200/90 bg-sky-50/70', badge: 'bg-sky-600 text-white', Icon: Gauge },
+                  caution: { wrapper: 'border-amber-200/90 bg-amber-50/75', badge: 'bg-amber-500 text-white', Icon: Flame },
+                  warn: { wrapper: 'border-orange-300/90 bg-orange-50/80', badge: 'bg-orange-600 text-white', Icon: AlertTriangle },
+                  danger: { wrapper: 'border-rose-300/90 bg-rose-50/80', badge: 'bg-rose-600 text-white', Icon: AlertTriangle },
+                }[advice.tone];
+                const AdviceIcon = styles.Icon;
+                return (
+                  <div className={cn('rounded-2xl border p-3.5 sm:p-4 flex items-start gap-3', styles.wrapper)}>
+                    <AdviceIcon className="w-4 h-4 mt-0.5 shrink-0 text-foreground/80" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0', styles.badge)}>
+                          {advice.badge}
+                        </span>
+                        <p className="text-xs sm:text-sm font-extrabold text-foreground leading-snug">{advice.headline}</p>
+                      </div>
+                      <p className="text-xs text-muted-foreground mt-1 leading-relaxed">{advice.message}</p>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* In-trip tracker */}
               <Card className="border-sky-500/30 bg-sky-500/[0.03]">

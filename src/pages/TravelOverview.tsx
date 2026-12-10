@@ -7,8 +7,8 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Plane, Calendar, Plus, ArrowRight, MapPin, Sparkles } from 'lucide-react';
 import { useFinanceTrips } from '@/hooks/useFinanceTrips';
-import { parseLocalDateOnly } from '@/lib/tripEngine';
-import { format, differenceInDays, differenceInCalendarDays } from 'date-fns';
+import { getActiveTripAtDateTime, getTripActiveDates, parseLocalDateOnly } from '@/lib/tripEngine';
+import { format, differenceInCalendarDays } from 'date-fns';
 import { toast } from 'sonner';
 
 export default function TravelOverview() {
@@ -40,12 +40,11 @@ export default function TravelOverview() {
     [trips, today],
   );
 
-  const active = upcoming.find(t => {
-    const s = parseLocalDateOnly(t.start_date);
-    const e = parseLocalDateOnly(t.end_date);
-    if (!s || !e) return false;
-    return s <= today && e >= today;
-  });
+  const active = useMemo(() => getActiveTripAtDateTime(new Date(), upcoming), [upcoming]);
+  const activeRemainingDays = useMemo(() => {
+    if (!active) return 0;
+    return getTripActiveDates(active).filter(d => d >= today).length;
+  }, [active, today]);
 
   const nextTrip = upcoming.find(t => {
     if (t === active) return false;
@@ -112,20 +111,23 @@ export default function TravelOverview() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            {active ? (
-              <div className="space-y-1">
-                <div className="text-xl font-bold text-foreground">{active.name}</div>
-                <div className="text-sm text-muted-foreground">
-                  {active.start_date && format(new Date(active.start_date), 'MMM d')} –{' '}
-                  {active.end_date && format(new Date(active.end_date), 'MMM d, yyyy')}
-                </div>
-                {active.end_date && (
-                  <div className="text-xs text-primary font-medium">
-                    {differenceInCalendarDays(new Date(active.end_date), today)} days left
+            {active ? (() => {
+              const s = parseLocalDateOnly(active.start_date);
+              const e = parseLocalDateOnly(active.end_date);
+              return (
+                <div className="space-y-1">
+                  <div className="text-xl font-bold text-foreground">{active.name}</div>
+                  <div className="text-sm text-muted-foreground">
+                    {s && format(s, 'MMM d')} – {e && format(e, 'MMM d, yyyy')}
                   </div>
-                )}
-              </div>
-            ) : (
+                  {e && (
+                    <div className="text-xs text-primary font-medium">
+                      {activeRemainingDays} away {activeRemainingDays === 1 ? 'day' : 'days'} left
+                    </div>
+                  )}
+                </div>
+              );
+            })() : (
               <div className="text-sm text-muted-foreground">Not on a trip right now.</div>
             )}
           </CardContent>
@@ -138,19 +140,22 @@ export default function TravelOverview() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            {nextTrip ? (
-              <div className="space-y-1">
-                <div className="text-xl font-bold text-foreground">{nextTrip.name}</div>
-                <div className="text-sm text-muted-foreground">
-                  {nextTrip.start_date && format(new Date(nextTrip.start_date), 'MMM d, yyyy')}
-                </div>
-                {nextTrip.start_date && (
-                  <div className="text-xs text-primary font-medium">
-                    in {differenceInDays(new Date(nextTrip.start_date), today)} days
+            {nextTrip ? (() => {
+              const s = parseLocalDateOnly(nextTrip.start_date);
+              return (
+                <div className="space-y-1">
+                  <div className="text-xl font-bold text-foreground">{nextTrip.name}</div>
+                  <div className="text-sm text-muted-foreground">
+                    {s && format(s, 'MMM d, yyyy')}
                   </div>
-                )}
-              </div>
-            ) : (
+                  {s && (
+                    <div className="text-xs text-primary font-medium">
+                      in {differenceInCalendarDays(s, today)} days
+                    </div>
+                  )}
+                </div>
+              );
+            })() : (
               <div className="text-sm text-muted-foreground">No upcoming trips planned.</div>
             )}
           </CardContent>
@@ -211,29 +216,33 @@ export default function TravelOverview() {
               Nothing planned yet. Add a trip above to get started.
             </div>
           ) : (
-            upcoming.map(t => (
-              <button
-                key={t.id}
-                onClick={() => navigate('/travel/trips')}
-                className="w-full flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent transition-colors text-left"
-              >
-                <div className="min-w-0">
-                  <div className="font-semibold text-sm truncate">{t.name}</div>
-                  <div className="text-xs text-muted-foreground">
-                    {t.start_date ? format(new Date(t.start_date), 'MMM d') : 'No start'}
-                    {t.end_date && ` – ${format(new Date(t.end_date), 'MMM d, yyyy')}`}
+            upcoming.map(t => {
+              const s = parseLocalDateOnly(t.start_date);
+              const e = parseLocalDateOnly(t.end_date);
+              return (
+                <button
+                  key={t.id}
+                  onClick={() => navigate(`/travel/trips?trip=${t.id}`)}
+                  className="w-full flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent transition-colors text-left"
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold text-sm truncate">{t.name}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {s ? format(s, 'MMM d') : 'No start'}
+                      {e && ` – ${format(e, 'MMM d, yyyy')}`}
+                    </div>
                   </div>
-                </div>
-                <div className="text-xs text-muted-foreground flex items-center gap-1">
-                  {t.start_date && new Date(t.start_date) > today && (
-                    <span className="font-medium text-primary">
-                      {differenceInDays(new Date(t.start_date), today)}d
-                    </span>
-                  )}
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </div>
-              </button>
-            ))
+                  <div className="text-xs text-muted-foreground flex items-center gap-1">
+                    {s && s > today && (
+                      <span className="font-medium text-primary">
+                        {differenceInCalendarDays(s, today)}d
+                      </span>
+                    )}
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </div>
+                </button>
+              );
+            })
           )}
         </CardContent>
       </Card>

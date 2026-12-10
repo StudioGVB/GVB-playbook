@@ -14,6 +14,7 @@ import { useWeeklyBoosts } from '@/hooks/useWeeklyBoosts';
 import { computePolicySnapshot, isInternalTransferTx } from '@/lib/policyEngine';
 import { computeMonthlyPotSchedule, FALLBACK_POT_COLORS } from '@/lib/potPacingEngine';
 import { isGoalArchived } from '@/lib/goalArchive';
+import { getTripActiveDates } from '@/lib/tripEngine';
 import { formatCurrency, baseAmt, parseUkDate, getEffectiveTxMonthDate } from '@/lib/financeUtils';
 import {
   startOfMonth, endOfMonth, subMonths, addMonths, format,
@@ -421,11 +422,10 @@ export default function FinanceYearly() {
           : potSchedule?.months?.find((s: any) => s.monthKey === targetMonthKey);
         const rawScheduledPots = Math.round(potPlan?.totalScheduledMonthly ?? (potPlan as any)?.total ?? 0);
 
-        const hasTrip = trips.some(t => {
-          const tStart = parseUkDate(t.start_date);
-          const tEnd = parseUkDate(t.end_date);
-          return (tStart <= endOfMonth(mStart) && tEnd >= mStart);
-        });
+        const mEnd = endOfMonth(mStart);
+        const hasTrip = trips.some(t =>
+          getTripActiveDates(t).some(d => d >= mStart && d <= mEnd),
+        );
 
         // 5-Step Gamma Waterfall for Month M:
         // 1. Fixed Bills [x]

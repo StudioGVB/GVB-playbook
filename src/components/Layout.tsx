@@ -58,7 +58,12 @@ export default function Layout() {
   const { totalBoostThisWeek } = useWeeklyBoosts();
   const { weekTypeMap: wtMap } = useWeekTypes();
   const { trips } = useFinanceTrips();
-  const activeTrip = useMemo(() => getActiveTripAtDateTime(new Date(), trips), [trips]);
+  const [nowMinute, setNowMinute] = useState(() => Math.floor(Date.now() / 60000));
+  useEffect(() => {
+    const id = setInterval(() => setNowMinute(Math.floor(Date.now() / 60000)), 30000);
+    return () => clearInterval(id);
+  }, []);
+  const activeTrip = useMemo(() => getActiveTripAtDateTime(new Date(), trips), [trips, nowMinute]);
 
   const snapshot = useMemo(() => {
     if (!assumptions) return null;

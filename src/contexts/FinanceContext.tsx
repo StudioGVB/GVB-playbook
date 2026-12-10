@@ -21,7 +21,7 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
   const finance = useFinanceDataState();
   const fixedExpenses = useFixedExpensesState();
   const trips = useFinanceTripsState();
-  const weekTypes = useWeekTypesState();
+  const weekTypes = useWeekTypesState(trips.trips);
   const boosts = useWeeklyBoostsState();
   const assumptions = useFinanceAssumptionsState();
 

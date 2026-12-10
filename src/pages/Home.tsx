@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { FinanceDashboard } from '@/components/finance/FinanceDashboard';
 import { TravelHome } from '@/components/finance/TravelHome';
 import { useFinanceTrips } from '@/hooks/useFinanceTrips';
@@ -11,8 +11,16 @@ export default function Home() {
   const { trips, loading: tripsLoading } = useFinanceTrips();
   const { goals, transactions, categories, loading: financeLoading, settings } = useFinanceData();
   const [forceBudget, setForceBudget] = useState(false);
+  const [nowMinute, setNowMinute] = useState(() => Math.floor(Date.now() / 60000));
 
-  const activeTrip = getActiveTripAtDateTime(new Date(), trips);
+  useEffect(() => {
+    const id = setInterval(() => {
+      setNowMinute(Math.floor(Date.now() / 60000));
+    }, 30000);
+    return () => clearInterval(id);
+  }, []);
+
+  const activeTrip = useMemo(() => getActiveTripAtDateTime(new Date(), trips), [trips, nowMinute]);
 
   if (!tripsLoading && !financeLoading && activeTrip && !forceBudget) {
     const goal = activeTrip.goal_id ? goals.find(g => g.id === activeTrip.goal_id) || null : null;
