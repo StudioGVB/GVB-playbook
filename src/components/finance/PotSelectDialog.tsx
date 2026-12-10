@@ -205,21 +205,6 @@ export default function PotSelectDialog({
 
         {/* Footer Actions */}
         <div className="p-3 sm:p-4 border-t border-border/60 bg-slate-50/60 dark:bg-slate-900/60 flex flex-col gap-2">
-          {onOpenSplit && transaction.amount < 0 && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                onOpenChange(false);
-                onOpenSplit(transaction);
-              }}
-              className="w-full text-xs font-semibold text-primary hover:text-primary hover:bg-primary/10 border-primary/20 h-9"
-            >
-              <Scissors className="w-3.5 h-3.5 mr-1.5" /> Split with a pot...
-            </Button>
-          )}
-
           {assignedGoalId && (
             <Button
               type="button"

@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { Home, CheckSquare, FolderKanban, CreditCard, Brain, LogOut, Settings, Menu, X, TrendingUp, ArrowLeftRight, Wallet, Upload, FileText, ChevronDown, History, CalendarDays, Plane, Receipt, DollarSign, Scale, UtensilsCrossed, ShoppingBag, Sparkles, Coins } from 'lucide-react';
+import { Home, FolderKanban, LogOut, Settings, Menu, X, TrendingUp, Wallet, Upload, FileText, ChevronDown, CalendarDays, Plane, Receipt, DollarSign, UtensilsCrossed, Coins } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
@@ -13,6 +13,7 @@ import { useFixedExpenses } from '@/hooks/useFixedExpenses';
 import { useWeeklyBoosts } from '@/hooks/useWeeklyBoosts';
 import { useWeekTypes } from '@/hooks/useWeekTypes';
 import { useFinanceTrips } from '@/hooks/useFinanceTrips';
+import { usePageVisibility, type ToggleablePageId } from '@/hooks/usePageVisibility';
 import { computePolicySnapshot } from '@/lib/policyEngine';
 import { getActiveTripAtDateTime } from '@/lib/tripEngine';
 import { checkAndTriggerDaily8pmNotification, checkAndTriggerDaily955pmNotification } from '@/lib/daily8pmNotification';
@@ -20,34 +21,32 @@ import ErrorBoundary from '@/components/ErrorBoundary';
 
 const mainNavItems = [
   { to: '/', icon: Home, label: 'Home' },
-  { to: '/tasks', icon: CheckSquare, label: 'Tasks' },
 ];
 
-const financeSubItems = [
-  { to: '/finance/budget', icon: Wallet, label: 'Weekly Budget' },
-  { to: '/finance/monthly', icon: CalendarDays, label: 'Monthly Report' },
-  { to: '/finance/yearly', icon: TrendingUp, label: '12-Month Outlook' },
-  { to: '/finance/income', icon: DollarSign, label: 'Income' },
-  { to: '/finance/pools', icon: Coins, label: 'Money Pools' },
-  { to: '/finance/transactions', icon: Upload, label: 'Transactions' },
-  { to: '/finance/accounts', icon: Wallet, label: 'Accounts & Settings' },
+const financeNavItems: { id: ToggleablePageId; to: string; icon: typeof Wallet; label: string }[] = [
+  { id: 'finance-budget', to: '/finance/budget', icon: Wallet, label: 'Weekly Budget' },
+  { id: 'finance-monthly', to: '/finance/monthly', icon: CalendarDays, label: 'Monthly Report' },
+  { id: 'finance-yearly', to: '/finance/yearly', icon: TrendingUp, label: '12-Month Outlook' },
+  { id: 'finance-income', to: '/finance/income', icon: DollarSign, label: 'Income' },
+  { id: 'finance-pools', to: '/finance/pools', icon: Coins, label: 'Money Pools' },
+  { id: 'finance-transactions', to: '/finance/transactions', icon: Upload, label: 'Transactions' },
+  { id: 'finance-accounts', to: '/finance/accounts', icon: Wallet, label: 'Accounts & Settings' },
 ];
 
-const travelSubItems = [
-  { to: '/travel', icon: Home, label: 'Overview' },
-  { to: '/travel/trips', icon: Plane, label: 'Trips' },
+const travelNavItems: { id: ToggleablePageId; to: string; icon: typeof Home; label: string }[] = [
+  { id: 'travel-overview', to: '/travel', icon: Home, label: 'Overview' },
+  { id: 'travel-trips', to: '/travel/trips', icon: Plane, label: 'Trips' },
 ];
 
-const utilityNavItems = [
-  { to: '/meals', icon: UtensilsCrossed, label: 'Meals' },
-  { to: '/costs', icon: CreditCard, label: 'Costs' },
-  { to: '/brain-dump', icon: Brain, label: 'Brain Dump' },
-  { to: '/cover-letters', icon: FileText, label: 'Job Applications' },
+const utilityNavItems: { id: ToggleablePageId; to: string; icon: typeof UtensilsCrossed; label: string }[] = [
+  { id: 'meals', to: '/meals', icon: UtensilsCrossed, label: 'Meals' },
+  { id: 'cover-letters', to: '/cover-letters', icon: FileText, label: 'Job Applications' },
 ];
 
 export default function Layout() {
   const { signOut } = useAuth();
   const { data } = useAppData();
+  const { isPageVisible } = usePageVisibility();
   const isMobile = useIsMobile();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const location = useLocation();
@@ -95,14 +94,26 @@ export default function Layout() {
   const isFinanceRoute = location.pathname.startsWith('/finance');
   const isTravelRoute = location.pathname.startsWith('/travel');
   const isProjectRoute = location.pathname.startsWith('/projects');
-  const [financeOpen, setFinanceOpen] = useState(isFinanceRoute);
-  const [travelOpen, setTravelOpen] = useState(isTravelRoute);
   const [projectsOpen, setProjectsOpen] = useState(isProjectRoute);
+
+  const visibleFinanceItems = useMemo(
+    () => financeNavItems.filter((item) => isPageVisible(item.id)),
+    [isPageVisible]
+  );
+  const visibleTravelItems = useMemo(
+    () => travelNavItems.filter((item) => isPageVisible(item.id)),
+    [isPageVisible]
+  );
+  const visibleUtilityItems = useMemo(
+    () => utilityNavItems.filter((item) => isPageVisible(item.id)),
+    [isPageVisible]
+  );
+  const showProjects = isPageVisible('projects');
+  const hasVisibleOtherSection = showProjects || visibleUtilityItems.length > 0;
 
   const pageTitle = useMemo(() => {
     const p = location.pathname;
     if (p === '/') return activeTrip ? activeTrip.name : 'Home';
-    if (p === '/tasks') return 'Tasks';
     if (p === '/projects') return 'Projects';
     if (p.startsWith('/projects/')) return 'Project Detail';
     if (p === '/finance/budget') return 'Weekly Budget';
@@ -113,16 +124,12 @@ export default function Layout() {
     if (p === '/finance/transactions') return 'Transactions';
     if (p === '/finance/accounts') return 'Accounts & Settings';
     if (p.startsWith('/travel')) return 'Travel';
-    if (p === '/costs') return 'Costs';
     if (p === '/meals') return 'Meals';
-    if (p === '/brain-dump') return 'Brain Dump';
     if (p === '/cover-letters') return 'Job Applications';
     if (p === '/settings') return 'Settings';
     return 'Life Control';
   }, [location.pathname, activeTrip]);
 
-  useEffect(() => { if (isFinanceRoute) setFinanceOpen(true); }, [isFinanceRoute]);
-  useEffect(() => { if (isTravelRoute) setTravelOpen(true); }, [isTravelRoute]);
   useEffect(() => { if (isProjectRoute) setProjectsOpen(true); }, [isProjectRoute]);
 
   useEffect(() => {
@@ -199,7 +206,7 @@ export default function Layout() {
                   <span className="truncate">{activeTrip.name}</span>
                 </NavLink>
               )}
-              {isFinanceRoute && !activeTrip && (
+              {isFinanceRoute && !activeTrip && isPageVisible('finance-accounts') && (
                 <NavLink
                   to="/finance/accounts"
                   className="text-[11px] font-semibold text-primary px-2.5 py-1 rounded-full bg-primary/10 hover:bg-primary/20 transition-colors flex items-center gap-1 shrink-0"
@@ -223,32 +230,36 @@ export default function Layout() {
                   <span>{activeTrip.name}</span>
                 </NavLink>
               )}
-              {[
-                { to: '/finance/budget', label: 'Weekly' },
-                { to: '/finance/monthly', label: 'Monthly' },
-                { to: '/finance/yearly', label: '12-Mo Outlook' },
-                { to: '/finance/income', label: 'Income' },
-                { to: '/finance/pools', label: 'Pots' },
-                { to: '/travel/trips', label: 'Trips' },
-                { to: '/finance/transactions', label: 'Transactions' },
-                { to: '/finance/accounts', label: 'Settings' },
-              ].map(({ to, label }) => {
-                const isActive = location.pathname === to;
-                return (
-                  <NavLink
-                    key={to}
-                    to={to}
-                    className={cn(
-                      "px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-all shrink-0 active:scale-95",
-                      isActive
-                        ? "bg-[#FF2EB8] text-white shadow-xs font-bold"
-                        : "bg-white/90 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 border border-slate-200/70 dark:border-slate-700/70"
-                    )}
-                  >
-                    {label}
-                  </NavLink>
-                );
-              })}
+              {(
+                [
+                  { id: 'finance-budget', to: '/finance/budget', label: 'Weekly' },
+                  { id: 'finance-monthly', to: '/finance/monthly', label: 'Monthly' },
+                  { id: 'finance-yearly', to: '/finance/yearly', label: '12-Mo Outlook' },
+                  { id: 'finance-income', to: '/finance/income', label: 'Income' },
+                  { id: 'finance-pools', to: '/finance/pools', label: 'Pots' },
+                  { id: 'travel-trips', to: '/travel/trips', label: 'Trips' },
+                  { id: 'finance-transactions', to: '/finance/transactions', label: 'Transactions' },
+                  { id: 'finance-accounts', to: '/finance/accounts', label: 'Settings' },
+                ] as { id: ToggleablePageId; to: string; label: string }[]
+              )
+                .filter((item) => isPageVisible(item.id))
+                .map(({ to, label }) => {
+                  const isActive = location.pathname === to;
+                  return (
+                    <NavLink
+                      key={to}
+                      to={to}
+                      className={cn(
+                        "px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-all shrink-0 active:scale-95",
+                        isActive
+                          ? "bg-[#FF2EB8] text-white shadow-xs font-bold"
+                          : "bg-white/90 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 border border-slate-200/70 dark:border-slate-700/70"
+                      )}
+                    >
+                      {label}
+                    </NavLink>
+                  );
+                })}
             </div>
           )}
         </header>
@@ -282,95 +293,102 @@ export default function Layout() {
         <nav className="flex-1 p-2 space-y-0.5 overflow-y-auto">
           {/* Main nav */}
           {mainNavItems.map(({ to, icon: Icon, label }) => (
-            <NavLink key={to} to={to} onClick={handleNavClick} className={navLinkClasses}>
-              <Icon className="w-4 h-4" /> {label}
+            <NavLink key={to} to={to} end onClick={handleNavClick} className={navLinkClasses}>
+              <Icon className="w-4 h-4 shrink-0" />
+              <span className="truncate">{label}</span>
             </NavLink>
           ))}
 
-          {/* Finance section */}
-          <Collapsible open={financeOpen} onOpenChange={setFinanceOpen} className="pt-3">
-            <CollapsibleTrigger className={sectionTriggerClasses(isFinanceRoute)}>
-              <TrendingUp className="w-4 h-4" />
-              <span className="flex-1 text-left">Finance</span>
-              <ChevronDown className={cn("w-3.5 h-3.5 text-muted-foreground transition-transform", financeOpen && "rotate-180")} />
-            </CollapsibleTrigger>
-            <CollapsibleContent>
-              <div className="ml-7 mt-1 space-y-0.5 border-l border-border">
-                {financeSubItems.map(({ to, icon: Icon, label }) => (
-                  <NavLink key={to} to={to} onClick={handleNavClick} className={subNavClasses}>
-                    <Icon className="w-3.5 h-3.5" />
+          {/* Finance section — flat menu with section header */}
+          {visibleFinanceItems.length > 0 && (
+            <div className="pt-4">
+              <div className="flex items-center gap-2 px-3 pb-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                <TrendingUp className="w-3.5 h-3.5" />
+                <span>Finance</span>
+              </div>
+              <div className="space-y-0.5">
+                {visibleFinanceItems.map(({ to, icon: Icon, label }) => (
+                  <NavLink key={to} to={to} onClick={handleNavClick} className={navLinkClasses}>
+                    <Icon className="w-4 h-4 shrink-0" />
                     <span className="truncate">{label}</span>
                   </NavLink>
                 ))}
               </div>
-            </CollapsibleContent>
-          </Collapsible>
+            </div>
+          )}
 
-          {/* Travel section */}
-          <Collapsible open={travelOpen} onOpenChange={setTravelOpen} className="pt-3">
-            <CollapsibleTrigger className={sectionTriggerClasses(isTravelRoute)}>
-              <Plane className="w-4 h-4" />
-              <span className="flex-1 text-left">Travel</span>
-              <ChevronDown className={cn("w-3.5 h-3.5 text-muted-foreground transition-transform", travelOpen && "rotate-180")} />
-            </CollapsibleTrigger>
-            <CollapsibleContent>
-              <div className="ml-7 mt-1 space-y-0.5 border-l border-border">
-                {travelSubItems.map(({ to, icon: Icon, label }) => (
-                  <NavLink key={to} to={to} end={to === '/travel'} onClick={handleNavClick} className={subNavClasses}>
-                    <Icon className="w-3.5 h-3.5" />
+          {/* Travel section — flat menu with section header */}
+          {visibleTravelItems.length > 0 && (
+            <div className="pt-4">
+              <div className="flex items-center gap-2 px-3 pb-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                <Plane className="w-3.5 h-3.5" />
+                <span>Travel</span>
+              </div>
+              <div className="space-y-0.5">
+                {visibleTravelItems.map(({ to, icon: Icon, label }) => (
+                  <NavLink key={to} to={to} end={to === '/travel'} onClick={handleNavClick} className={navLinkClasses}>
+                    <Icon className="w-4 h-4 shrink-0" />
                     <span className="truncate">{label}</span>
                   </NavLink>
                 ))}
               </div>
-            </CollapsibleContent>
-          </Collapsible>
+            </div>
+          )}
 
-
-          {/* Projects section */}
-          <Collapsible open={projectsOpen} onOpenChange={setProjectsOpen} className="pt-3">
-            <CollapsibleTrigger className={sectionTriggerClasses(isProjectRoute)}>
-              <FolderKanban className="w-4 h-4" />
-              <span className="flex-1 text-left">Projects</span>
-              <ChevronDown className={cn("w-3.5 h-3.5 text-muted-foreground transition-transform", projectsOpen && "rotate-180")} />
-            </CollapsibleTrigger>
-            <CollapsibleContent>
-              <div className="ml-7 mt-1 space-y-0.5 border-l border-border">
-                <NavLink to="/projects" end onClick={handleNavClick} className={subNavClasses}>
-                  <span className="truncate">All Projects</span>
-                </NavLink>
-                {data.projects.map((project) => {
-                  const projectColor = getProjectHexColor(project.color_class);
-                  const statusColor = project.status === 'now' ? '#24af58' : '#ffb92c';
-                  return (
-                    <NavLink
-                      key={project.id}
-                      to={`/projects/${project.slug}`}
-                      onClick={handleNavClick}
-                      className={({ isActive }) =>
-                        cn(
-                          'flex items-center gap-2 px-3 py-1.5 text-sm transition-all rounded-r-lg',
-                          isActive ? 'bg-accent font-medium' : 'hover:bg-sidebar-accent'
-                        )
-                      }
-                    >
-                      <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: projectColor }} />
-                      <span className="truncate flex-1" style={{ color: projectColor }}>{project.name}</span>
-                      <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: statusColor }} title={project.status === 'now' ? 'Active' : 'Parked'} />
-                    </NavLink>
-                  );
-                })}
+          {/* Other pages (toggleable in Master Settings) */}
+          {hasVisibleOtherSection && (
+            <div className="pt-4">
+              <div className="flex items-center gap-2 px-3 pb-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                <span>Other</span>
               </div>
-            </CollapsibleContent>
-          </Collapsible>
+              <div className="space-y-0.5">
+                {showProjects && (
+                  <Collapsible open={projectsOpen} onOpenChange={setProjectsOpen}>
+                    <CollapsibleTrigger className={sectionTriggerClasses(isProjectRoute)}>
+                      <FolderKanban className="w-4 h-4 shrink-0" />
+                      <span className="flex-1 text-left">Projects</span>
+                      <ChevronDown className={cn("w-3.5 h-3.5 text-muted-foreground transition-transform", projectsOpen && "rotate-180")} />
+                    </CollapsibleTrigger>
+                    <CollapsibleContent>
+                      <div className="ml-7 mt-1 space-y-0.5 border-l border-border">
+                        <NavLink to="/projects" end onClick={handleNavClick} className={subNavClasses}>
+                          <span className="truncate">All Projects</span>
+                        </NavLink>
+                        {data.projects.map((project) => {
+                          const projectColor = getProjectHexColor(project.color_class);
+                          const statusColor = project.status === 'now' ? '#24af58' : '#ffb92c';
+                          return (
+                            <NavLink
+                              key={project.id}
+                              to={`/projects/${project.slug}`}
+                              onClick={handleNavClick}
+                              className={({ isActive }) =>
+                                cn(
+                                  'flex items-center gap-2 px-3 py-1.5 text-sm transition-all rounded-r-lg',
+                                  isActive ? 'bg-accent font-medium' : 'hover:bg-sidebar-accent'
+                                )
+                              }
+                            >
+                              <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: projectColor }} />
+                              <span className="truncate flex-1" style={{ color: projectColor }}>{project.name}</span>
+                              <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: statusColor }} title={project.status === 'now' ? 'Active' : 'Parked'} />
+                            </NavLink>
+                          );
+                        })}
+                      </div>
+                    </CollapsibleContent>
+                  </Collapsible>
+                )}
 
-          {/* Utility nav */}
-          <div className="pt-3">
-            {utilityNavItems.map(({ to, icon: Icon, label }) => (
-              <NavLink key={to} to={to} onClick={handleNavClick} className={navLinkClasses}>
-                <Icon className="w-4 h-4" /> {label}
-              </NavLink>
-            ))}
-          </div>
+                {visibleUtilityItems.map(({ to, icon: Icon, label }) => (
+                  <NavLink key={to} to={to} onClick={handleNavClick} className={navLinkClasses}>
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{label}</span>
+                  </NavLink>
+                ))}
+              </div>
+            </div>
+          )}
         </nav>
 
         {/* Settings + Sign out */}
@@ -411,29 +429,33 @@ export default function Layout() {
       {/* Mobile Bottom Navigation Bar */}
       {isMobile && (
         <nav className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800 px-1.5 pt-1 flex items-stretch justify-around gap-0.5 shadow-lg pb-[max(0.6rem,env(safe-area-inset-bottom))]">
-          {[
-            { to: '/', icon: Home, label: 'Home', exact: true },
-            { to: '/finance/budget', icon: Wallet, label: 'Budget', exact: false },
-            { to: '/finance/monthly', icon: CalendarDays, label: 'Monthly', exact: false },
-            { to: '/finance/transactions', icon: Receipt, label: 'Activity', exact: false },
-          ].map(({ to, icon: Icon, label, exact }) => {
-            const isActive = exact ? location.pathname === '/' : location.pathname.startsWith(to);
-            return (
-              <NavLink
-                key={to}
-                to={to}
-                className={cn(
-                  "flex-1 flex flex-col items-center justify-center py-1.5 px-0.5 rounded-2xl transition-all min-h-[50px] active:scale-95",
-                  isActive
-                    ? "bg-[#FF2EB8]/10 text-[#FF2EB8] font-bold"
-                    : "text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
-                )}
-              >
-                <Icon className={cn("w-5 h-5 transition-transform", isActive && "scale-110 stroke-[2.5]")} />
-                <span className="text-[11px] mt-0.5 tracking-tight font-display font-semibold">{label}</span>
-              </NavLink>
-            );
-          })}
+          {(
+            [
+              { id: null, to: '/', icon: Home, label: 'Home', exact: true },
+              { id: 'finance-budget', to: '/finance/budget', icon: Wallet, label: 'Budget', exact: false },
+              { id: 'finance-monthly', to: '/finance/monthly', icon: CalendarDays, label: 'Monthly', exact: false },
+              { id: 'finance-transactions', to: '/finance/transactions', icon: Receipt, label: 'Activity', exact: false },
+            ] as { id: ToggleablePageId | null; to: string; icon: typeof Home; label: string; exact: boolean }[]
+          )
+            .filter((item) => item.id === null || isPageVisible(item.id))
+            .map(({ to, icon: Icon, label, exact }) => {
+              const isActive = exact ? location.pathname === '/' : location.pathname.startsWith(to);
+              return (
+                <NavLink
+                  key={to}
+                  to={to}
+                  className={cn(
+                    "flex-1 flex flex-col items-center justify-center py-1.5 px-0.5 rounded-2xl transition-all min-h-[50px] active:scale-95",
+                    isActive
+                      ? "bg-[#FF2EB8]/10 text-[#FF2EB8] font-bold"
+                      : "text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
+                  )}
+                >
+                  <Icon className={cn("w-5 h-5 transition-transform", isActive && "scale-110 stroke-[2.5]")} />
+                  <span className="text-[11px] mt-0.5 tracking-tight font-display font-semibold">{label}</span>
+                </NavLink>
+              );
+            })}
           {/* 5th Tab: Menu / More button */}
           <button
             type="button"

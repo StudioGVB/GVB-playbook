@@ -8,8 +8,9 @@ import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
+import { Switch } from '@/components/ui/switch';
 import { toast } from 'sonner';
-import { User, Lock, Mail, Users, Shield, Eye, EyeOff, Bell, Sparkles, Moon } from 'lucide-react';
+import { User, Lock, Mail, Users, Shield, Eye, EyeOff, Bell, Sparkles, Moon, LayoutGrid } from 'lucide-react';
 import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
 import {
@@ -26,6 +27,7 @@ import { useWeekTypes } from '@/hooks/useWeekTypes';
 import { computePolicySnapshot } from '@/lib/policyEngine';
 import { triggerPreview8pmNotification, triggerPreview955pmNotification } from '@/lib/daily8pmNotification';
 import { useFinanceTrips } from '@/hooks/useFinanceTrips';
+import { usePageVisibility, TOGGLEABLE_PAGES, type PageGroup } from '@/hooks/usePageVisibility';
 import DataStorageManager from '@/components/finance/DataStorageManager';
 
 interface AdminUser {
@@ -45,6 +47,7 @@ export default function Settings() {
   const { weekTypeMap: wtMap } = useWeekTypes();
   const tripsState = useFinanceTrips();
   const trips = tripsState.trips;
+  const { isPageVisible, setPageVisible, setGroupVisible } = usePageVisibility();
 
   const snapshot = useMemo(() => {
     if (!assumptions) return null;
@@ -170,6 +173,80 @@ export default function Settings() {
         </TabsList>
 
         <TabsContent value="account" className="space-y-6 mt-6">
+          {/* Pages & Navigation Visibility */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <LayoutGrid className="w-5 h-5" />
+                Pages &amp; Navigation
+              </CardTitle>
+              <CardDescription>
+                Toggle which pages show up in your menu and mobile navigation. Syncs across your phone and laptop.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-6">
+              {(
+                [
+                  { group: 'other', title: 'Other Pages' },
+                  { group: 'finance', title: 'Finance Pages' },
+                  { group: 'travel', title: 'Travel Pages' },
+                ] as { group: PageGroup; title: string }[]
+              ).map(({ group, title }) => {
+                const groupPages = TOGGLEABLE_PAGES.filter((p) => p.group === group);
+                const allVisible = groupPages.every((p) => isPageVisible(p.id));
+                return (
+                  <div key={group} className="space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                        {title}
+                      </h3>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                        onClick={() => setGroupVisible(group, !allVisible)}
+                      >
+                        {allVisible ? 'Hide all' : 'Show all'}
+                      </Button>
+                    </div>
+                    <div className="divide-y divide-border rounded-xl border border-border overflow-hidden">
+                      {groupPages.map((page) => {
+                        const checked = isPageVisible(page.id);
+                        return (
+                          <div
+                            key={page.id}
+                            className="flex items-center justify-between gap-4 px-3.5 py-2.5 bg-card"
+                          >
+                            <div className="min-w-0">
+                              <Label
+                                htmlFor={`page-toggle-${page.id}`}
+                                className="text-sm font-medium text-foreground cursor-pointer block"
+                              >
+                                {page.label}
+                              </Label>
+                              <p className="text-xs text-muted-foreground truncate">
+                                {page.description}
+                              </p>
+                            </div>
+                            <Switch
+                              id={`page-toggle-${page.id}`}
+                              checked={checked}
+                              onCheckedChange={(val) => setPageVisible(page.id, val)}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+              <p className="text-xs text-muted-foreground">
+                Home and Settings always remain visible so you can come back and re-enable any page anytime.
+              </p>
+            </CardContent>
+          </Card>
+
           {/* Account Info */}
           <Card>
             <CardHeader>
@@ -285,7 +362,7 @@ export default function Settings() {
                 Push Notifications
               </CardTitle>
               <CardDescription>
-                Receive real-time browser & system notifications for budget limits, task reminders, and goal milestones.
+                Receive real-time browser &amp; system notifications for budget limits and goal milestones.
               </CardDescription>
             </CardHeader>
             <CardContent className="p-6 space-y-5">

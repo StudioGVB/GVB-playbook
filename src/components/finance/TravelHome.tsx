@@ -361,12 +361,12 @@ export function TravelHome({
           <div className="flex items-start gap-2.5 min-w-0">
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
             <p className="text-xs text-amber-900 leading-snug">
-              Link a holiday Money Pool to <strong>{trip.name}</strong> so your balance deducts automatically.
+              No holiday pool linked to <strong>{trip.name}</strong> — spending is tracked here and counts against your Weekly Budget until you link a pool.
             </p>
           </div>
           <Button
             size="sm"
-            onClick={() => navigate('/travel/trips')}
+            onClick={() => navigate(`/travel/trips?trip=${trip.id}`)}
             className="gap-1 text-xs bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl h-8 px-3 shrink-0"
           >
             <Link2 className="w-3.5 h-3.5" /> Link
@@ -528,7 +528,7 @@ export function TravelHome({
               <Button
                 size="sm"
                 type="button"
-                onClick={() => navigate('/travel/trips')}
+                onClick={() => navigate(`/travel/trips?trip=${trip.id}`)}
                 className="w-full h-10 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 font-bold text-xs sm:text-sm gap-1.5 backdrop-blur-xs"
               >
                 <Plane className="w-4 h-4 shrink-0" />
@@ -968,7 +968,7 @@ export function TravelHome({
       <div className="grid grid-cols-3 gap-2">
         <button
           type="button"
-          onClick={() => navigate('/travel/trips')}
+          onClick={() => navigate(`/travel/trips?trip=${trip.id}`)}
           className="rounded-2xl border border-slate-200/90 bg-white dark:bg-card py-2.5 px-2 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold text-slate-700 hover:bg-slate-50 active:scale-95 transition-all shadow-2xs cursor-pointer"
         >
           <Plane className="w-3.5 h-3.5 text-sky-500 shrink-0" />

@@ -1,28 +1,68 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { CheckCircle2, Wallet, PiggyBank, AlertTriangle, Loader2, Sparkles, Archive } from 'lucide-react';
+import { format, startOfWeek } from 'date-fns';
 import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
 import { useFinanceData, type FinanceGoal } from '@/hooks/useFinanceData';
 import type { FinanceTrip } from '@/hooks/useFinanceTrips';
-import type { TripPoolStats } from '@/lib/tripEngine';
-import { formatCurrency } from '@/lib/financeUtils';
+import {
+  buildTripNotesWithSchedule,
+  computeTripOverspendByTxId,
+  type TripPoolStats,
+} from '@/lib/tripEngine';
+import { formatCurrency, parseUkDate } from '@/lib/financeUtils';
 import { isGoalArchived } from '@/lib/goalArchive';
+import { parseCoverMeta } from '@/lib/overspendCover';
 
 interface TripSettleCardProps {
   trip: FinanceTrip;
   goal: FinanceGoal | null;
   stats: TripPoolStats;
   baseCurrency: string;
+  onUpdateTrip?: (updates: Partial<FinanceTrip>, silent?: boolean) => Promise<void>;
 }
 
-export function TripSettleCard({ trip, goal, stats, baseCurrency }: TripSettleCardProps) {
+export function TripSettleCard({ trip, goal, stats, baseCurrency, onUpdateTrip }: TripSettleCardProps) {
   const finance = useFinanceData();
   const [settling, setSettling] = useState(false);
 
   const fmt = (n: number) => formatCurrency(n, baseCurrency);
+
+  const stashes = finance.goals.filter(
+    g => (g as any).is_stash === true || (g.name || '').toLowerCase().includes('stash'),
+  );
+  const hasMeta = (g: any) =>
+    typeof g.description === 'string' &&
+    (g.description.includes('last_settled_week') || g.description.includes('closed_weeks'));
+  const stashGoal =
+    stashes.find(hasMeta) ||
+    stashes.find(g => (g.assigned_amount || 0) > 0) ||
+    stashes.find(g => g.currency === baseCurrency) ||
+    stashes[0] ||
+    null;
+
+  // Detect whether any week containing trip overspend has ALREADY been closed in Sunday weekly settlement.
+  // If so, Weekly Allowance / Stash already accounted for that excess — never double-deduct Stash!
+  const excessAlreadySettledInWeekly = useMemo(() => {
+    if (!goal || stats.overspentAmount <= 0.01 || !stashGoal) return false;
+    const closedWeeks = parseCoverMeta(stashGoal.description).closed_weeks || {};
+    const excessMap = computeTripOverspendByTxId({
+      transactions: stats.tripTransactions,
+      trips: [trip],
+      goals: [goal],
+      convertToBase: finance.convertToBase,
+      alreadyDeduplicated: true,
+    });
+    for (const info of excessMap.values()) {
+      if (info.excessAmount <= 0.01) continue;
+      const wsKey = format(startOfWeek(parseUkDate(info.tx.posted_at), { weekStartsOn: 1 }), 'yyyy-MM-dd');
+      if (closedWeeks[wsKey]) return true;
+    }
+    return false;
+  }, [goal, stats.overspentAmount, stats.tripTransactions, stashGoal, trip, finance.convertToBase]);
 
   // Only show if linked to a pool
   if (!goal) return null;
@@ -47,22 +87,25 @@ export function TripSettleCard({ trip, goal, stats, baseCurrency }: TripSettleCa
     return null;
   }
 
-  const stashes = finance.goals.filter(
-    g => (g as any).is_stash === true || (g.name || '').toLowerCase().includes('stash'),
-  );
-  const hasMeta = (g: any) =>
-    typeof g.description === 'string' &&
-    (g.description.includes('last_settled_week') || g.description.includes('closed_weeks'));
-  const stashGoal =
-    stashes.find(hasMeta) ||
-    stashes.find(g => (g.assigned_amount || 0) > 0) ||
-    stashes.find(g => g.currency === baseCurrency) ||
-    stashes[0] ||
-    null;
-
   const toGoalNative = (amtBase: number, targetGoal: FinanceGoal) => {
     const oneInBase = finance.convertToBase(1, targetGoal.currency || baseCurrency) || 1;
     return Math.round((amtBase / oneInBase) * 100) / 100;
+  };
+
+  const persistSettledOverspend = async (overspendBase: number) => {
+    const nextNotes = buildTripNotesWithSchedule(
+      trip.notes,
+      { settled_overspend_base: overspendBase > 0.005 ? overspendBase : 0 },
+      { start_date: trip.start_date, end_date: trip.end_date },
+    );
+    if (onUpdateTrip) {
+      await onUpdateTrip({ notes: nextNotes }, true);
+    } else {
+      await supabase
+        .from('finance_trips' as any)
+        .update({ notes: nextNotes } as any)
+        .eq('id', trip.id);
+    }
   };
 
   /**
@@ -103,6 +146,7 @@ export function TripSettleCard({ trip, goal, stats, baseCurrency }: TripSettleCa
           assigned_amount: Math.round(((stashGoal.assigned_amount || 0) + sweepStashNative) * 100) / 100,
         } as any);
         if (!ok2) return;
+        await persistSettledOverspend(0);
         toast.success(
           `Settled ${trip.name}! Deducted ${fmt(stats.unsettledSpent)} and swept ${fmt(remainingAfterUnsettledBase)} leftover → ${stashGoal.name}`,
         );
@@ -115,19 +159,25 @@ export function TripSettleCard({ trip, goal, stats, baseCurrency }: TripSettleCa
           assigned_amount: Math.max(0, Math.round(((stashGoal.assigned_amount || 0) - deductStashNative) * 100) / 100),
         } as any);
         if (!ok2) return;
+        // Stash topped up the pot to cover the overspend, so settled_overspend_base resets to 0
+        await persistSettledOverspend(0);
         toast.success(
           `Settled ${trip.name}! Covered ${fmt(overspendBase)} overspend from ${stashGoal.name}`,
         );
       } else {
-        // Keep exact remaining balance in the trip pot
+        // Keep exact remaining balance in the trip pot (or £0 if overspent, recording settled_overspend_base
+        // so the excess stays accurately counted in Weekly Budget without inventing fake pot funding)
         const nextGoalNative = toGoalNative(remainingAfterUnsettledBase, goal);
         const ok = await finance.updateGoal(goal.id, { assigned_amount: nextGoalNative } as any);
         if (!ok) return;
         if (nextGoalNative <= 0.005) {
           localStorage.setItem(`gvb_pool_manual_zero_${goal.id}`, 'true');
         }
+        await persistSettledOverspend(overspendBase);
         toast.success(
-          `Settled ${trip.name}! Permanently deducted ${fmt(stats.unsettledSpent)} from ${goal.name} (${fmt(remainingAfterUnsettledBase)} remaining)`,
+          overspendBase > 0.01
+            ? `Settled ${trip.name}! Pot set to £0 and ${fmt(overspendBase)} excess kept in Weekly Budget`
+            : `Settled ${trip.name}! Permanently deducted ${fmt(stats.unsettledSpent)} from ${goal.name} (${fmt(remainingAfterUnsettledBase)} remaining)`,
         );
       }
 
@@ -218,9 +268,13 @@ export function TripSettleCard({ trip, goal, stats, baseCurrency }: TripSettleCa
                     Permanently deduct <strong className="text-foreground">{fmt(stats.unsettledSpent)}</strong> from{' '}
                     <strong className="text-foreground">{goal.name}</strong> and lock these transactions to {trip.name}.
                     {isOverspent ? (
-                      <> You finished <strong className="text-amber-700">{fmt(stats.overspentAmount)} over</strong> your pool.</>
+                      excessAlreadySettledInWeekly ? (
+                        <> You finished <strong className="text-amber-700">{fmt(stats.overspentAmount)} over</strong> your pool — already accounted for in your weekly budget settlement (zero double-charge).</>
+                      ) : (
+                        <> You finished <strong className="text-amber-700">{fmt(stats.overspentAmount)} over</strong> your pool — the excess is currently drawing from your Weekly Budget backup.</>
+                      )
                     ) : (
-                      <> You'll have <strong className="text-emerald-700">{fmt(stats.poolRemaining)}</strong> left over.</>
+                      <> You&apos;ll have <strong className="text-emerald-700">{fmt(stats.poolRemaining)}</strong> left over.</>
                     )}
                   </>
                 ) : (
@@ -266,27 +320,29 @@ export function TripSettleCard({ trip, goal, stats, baseCurrency }: TripSettleCa
 
           {isOverspent && (
             <>
-              {stashGoal && (
-                <Button
-                  size="sm"
-                  disabled={settling}
-                  onClick={() => handleSettle('cover_from_stash')}
-                  className="gap-1.5 bg-amber-600 hover:bg-amber-700 text-white font-semibold"
-                >
-                  {settling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <PiggyBank className="w-3.5 h-3.5" />}
-                  Settle & Cover {fmt(stats.overspentAmount)} from Stash
-                </Button>
-              )}
               <Button
                 size="sm"
-                variant="outline"
                 disabled={settling}
                 onClick={() => handleSettle('keep_leftover')}
-                className="gap-1.5 border-amber-300 text-amber-900 hover:bg-amber-100/70 font-semibold"
+                className="gap-1.5 bg-amber-600 hover:bg-amber-700 text-white font-semibold"
               >
-                <Wallet className="w-3.5 h-3.5" />
-                Settle & Set Pot to £0
+                {settling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wallet className="w-3.5 h-3.5" />}
+                {excessAlreadySettledInWeekly
+                  ? 'Settle & Set Pot to £0'
+                  : `Settle Pot to £0 (Keep ${fmt(stats.overspentAmount)} in Weekly Backup)`}
               </Button>
+              {stashGoal && !excessAlreadySettledInWeekly && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={settling}
+                  onClick={() => handleSettle('cover_from_stash')}
+                  className="gap-1.5 border-amber-300 text-amber-900 hover:bg-amber-100/70 font-semibold"
+                >
+                  {settling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <PiggyBank className="w-3.5 h-3.5" />}
+                  Cover {fmt(stats.overspentAmount)} from Stash Instead
+                </Button>
+              )}
             </>
           )}
         </div>

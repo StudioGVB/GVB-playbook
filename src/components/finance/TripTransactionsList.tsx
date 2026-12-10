@@ -33,6 +33,7 @@ import {
   parseLocalDateOnly,
   tripTxNetBase,
   isTxExcludedFromTrip,
+  computeTripOverspendByTxId,
 } from '@/lib/tripEngine';
 
 interface TripTransactionsListProps {
@@ -67,6 +68,18 @@ export function TripTransactionsList({
   const fmt = (n: number) => formatCurrency(n, baseCurrency);
   const catMap = useMemo(() => new Map(categories.map(c => [c.id, c])), [categories]);
   const tripStart = useMemo(() => parseLocalDateOnly(trip.start_date), [trip.start_date]);
+
+  const tripExcessMap = useMemo(
+    () =>
+      computeTripOverspendByTxId({
+        transactions: tripTransactions,
+        trips: [trip],
+        goals: goal ? [goal] : [],
+        convertToBase: finance.convertToBase,
+        alreadyDeduplicated: true,
+      }),
+    [tripTransactions, trip, goal, finance.convertToBase],
+  );
 
   const visibleTxs = useMemo(() => {
     if (!selectedDateFilter) return tripTransactions;
@@ -268,6 +281,10 @@ export function TripTransactionsList({
                     const isExplicitTag = (tx as any).trip_id === trip.id;
                     const amtBase = Math.abs(baseAmt(tx));
                     const foreignDisplay = getForeignCurrencyDisplay(tx, baseCurrency);
+                    const paybackCovered = Number((tx as any).payback_covered_base) || 0;
+                    const hasPartialPayback = Boolean((tx as any).is_paired_payback_expense && paybackCovered > 0.01);
+                    const excessInfo = tripExcessMap.get(tx.id);
+                    const excessAmt = excessInfo && excessInfo.excessAmount > 0.01 ? excessInfo.excessAmount : 0;
 
                     return (
                       <div
@@ -280,8 +297,8 @@ export function TripTransactionsList({
                             {tx.description}
                           </p>
 
-                          {/* Line 2: Category + compact status pill */}
-                          <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-slate-500 min-w-0">
+                          {/* Line 2: Category + compact status pills */}
+                          <div className="flex items-center flex-wrap gap-1.5 mt-0.5 text-[11px] text-slate-500 min-w-0">
                             {cat && (
                               <span className="inline-flex items-center gap-1 truncate max-w-[130px]">
                                 {cat.color && (
@@ -296,6 +313,22 @@ export function TripTransactionsList({
                             {isRefund && (
                               <span className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0 text-[9px] font-bold bg-emerald-100 text-emerald-700 shrink-0">
                                 <Undo2 className="w-2.5 h-2.5" /> Refund
+                              </span>
+                            )}
+                            {hasPartialPayback && (
+                              <span
+                                className="inline-flex items-center rounded-full px-1.5 py-0 text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80 shrink-0 tabular-nums"
+                                title={`Friend paid back ${fmt(paybackCovered)} — only your net share counts`}
+                              >
+                                Net (−{fmt(paybackCovered)} payback)
+                              </span>
+                            )}
+                            {excessAmt > 0 && (
+                              <span
+                                className="inline-flex items-center rounded-full px-1.5 py-0 text-[9px] font-bold bg-amber-100 text-amber-800 border border-amber-200/80 shrink-0 tabular-nums"
+                                title="Trip Fund exhausted — spilled over into Weekly Backup"
+                              >
+                                {excessAmt < amtBase - 0.01 ? `${fmt(excessAmt)} → Weekly backup` : 'Weekly backup'}
                               </span>
                             )}
                             {isSettled ? (

@@ -1292,10 +1292,12 @@ export function useFinanceDataState() {
     if (!user) return null;
     
     // Auto-detect fixed bill matching (e.g. Rent, Spotify, Gym) ONLY if is_fixed was not explicitly specified
+    // and the transaction is NOT linked to a holiday trip or savings pool.
     let isFixed = tx.is_fixed ?? false;
     let fixedExpenseId = tx.fixed_expense_id || null;
+    const isTripOrPoolManual = Boolean(tx.trip_id || (tx as any).is_travel_spend || tx.goal_id);
 
-    if (tx.is_fixed === undefined && !fixedExpenseId && tx.description) {
+    if (tx.is_fixed === undefined && !fixedExpenseId && !isTripOrPoolManual && tx.description) {
       const descLower = tx.description.toLowerCase();
       const { data: feRows } = await supabase
         .from('finance_fixed_expenses' as any)

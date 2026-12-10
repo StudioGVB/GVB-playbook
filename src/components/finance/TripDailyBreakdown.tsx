@@ -97,7 +97,7 @@ export function TripDailyBreakdown({
     const totalGridDays = differenceInCalendarDays(gridEnd, gridStart) + 1;
 
     const cells: DayCell[] = [];
-    let totalSpent = 0;
+    let signedTotalSpent = 0;
     let activeDayCounter = 0;
     for (let i = 0; i < totalGridDays; i++) {
       const d = addDays(gridStart, i);
@@ -108,8 +108,9 @@ export function TripDailyBreakdown({
       const dayTxs = inTrip
         ? tripTxs.filter(tx => isSameDay(startOfDay(parseUkDate(tx.posted_at)), d))
         : [];
-      const spent = Math.max(0, Math.round(dayTxs.reduce((s, tx) => s + tripTxNetBase(tx), 0) * 100) / 100);
-      if (inTrip) totalSpent += spent;
+      const rawSigned = Math.round(dayTxs.reduce((s, tx) => s + tripTxNetBase(tx), 0) * 100) / 100;
+      const spent = Math.max(0, rawSigned);
+      if (inTrip) signedTotalSpent += rawSigned;
       cells.push({
         date: d,
         dayNum,
@@ -121,6 +122,8 @@ export function TripDailyBreakdown({
         isExcluded,
       });
     }
+
+    const totalSpent = Math.max(0, Math.round(signedTotalSpent * 100) / 100);
 
     // Split into week-rows
     const weeks: DayCell[][] = [];
