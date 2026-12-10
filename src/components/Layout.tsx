@@ -302,7 +302,7 @@ export default function Layout() {
           {/* Finance section — flat menu with section header */}
           {visibleFinanceItems.length > 0 && (
             <div className="pt-4">
-              <div className="flex items-center gap-2 px-3 pb-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+              <div className="flex items-center gap-2 px-3 pb-1.5 text-[11px] font-bold uppercase tracking-wider text-[#FF2EB8]">
                 <TrendingUp className="w-3.5 h-3.5" />
                 <span>Finance</span>
               </div>
@@ -320,7 +320,7 @@ export default function Layout() {
           {/* Travel section — flat menu with section header */}
           {visibleTravelItems.length > 0 && (
             <div className="pt-4">
-              <div className="flex items-center gap-2 px-3 pb-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+              <div className="flex items-center gap-2 px-3 pb-1.5 text-[11px] font-bold uppercase tracking-wider text-[#FF2EB8]">
                 <Plane className="w-3.5 h-3.5" />
                 <span>Travel</span>
               </div>
@@ -338,7 +338,7 @@ export default function Layout() {
           {/* Other pages (toggleable in Master Settings) */}
           {hasVisibleOtherSection && (
             <div className="pt-4">
-              <div className="flex items-center gap-2 px-3 pb-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+              <div className="flex items-center gap-2 px-3 pb-1.5 text-[11px] font-bold uppercase tracking-wider text-[#FF2EB8]">
                 <span>Other</span>
               </div>
               <div className="space-y-0.5">
