@@ -16,6 +16,10 @@ import {
 import {
   parseLocalDateOnly,
   getActiveTripOnDate,
+  getActiveTripAtDateTime,
+  isTripActiveOnDate,
+  isTripActiveAtDateTime,
+  getTripActiveDates,
   isTxExcludedFromTrip,
   isTxInAnyTripSpend,
   computeTripPoolStats,
@@ -26,46 +30,39 @@ import {
 
 // ---- Trip helpers ----
 
-/** Returns the trip whose window contains the given date (first match), or null */
+/** Returns the trip active at the given date/time (respecting start/end times and excluded home days), or null */
 export function getActiveTripOn(date: Date, trips: FinanceTrip[]): FinanceTrip | null {
-  return getActiveTripOnDate(date, trips);
+  return getActiveTripAtDateTime(date, trips);
 }
 
-/** Returns true if today falls inside ANY trip window */
+/** Returns true if the given calendar date falls on an active (non-excluded) day of ANY trip */
 export function isInAnyTrip(date: Date, trips: FinanceTrip[]): boolean {
   return getActiveTripOnDate(date, trips) !== null;
 }
 
-/** Returns the trip that overlaps ANY day in the week starting at weekStart, or null */
+/** Returns the trip that has at least one active (non-excluded) day in the week starting at weekStart, or null */
 export function getTripInWeek(weekStart: Date, trips: FinanceTrip[]): FinanceTrip | null {
   const ws = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate());
-  const we = new Date(ws);
-  we.setDate(we.getDate() + 6);
-  we.setHours(23, 59, 59, 999);
-
   for (const t of trips) {
-    const ss = parseLocalDateOnly(t.start_date);
-    const e = parseLocalDateOnly(t.end_date);
-    if (!ss || !e) continue;
-    const ee = new Date(e.getFullYear(), e.getMonth(), e.getDate(), 23, 59, 59, 999);
-    if (ss <= we && ee >= ws) return t;
+    if (!t.start_date || !t.end_date) continue;
+    for (let i = 0; i < 7; i++) {
+      if (isTripActiveOnDate(addDays(ws, i), t)) return t;
+    }
   }
   return null;
 }
 
-/** Total weeks across all trip windows from `from` onwards (clamps past portions) */
+/** Total active (non-excluded) weeks across all trip windows from `from` onwards */
 export function computeRemainingTripWeeks(from: Date, trips: FinanceTrip[]): number {
-  let total = 0;
+  const fromDay = startOfDay(from);
+  let totalDays = 0;
   for (const t of trips) {
-    const s = parseLocalDateOnly(t.start_date);
-    const e = parseLocalDateOnly(t.end_date);
-    if (!s || !e) continue;
-    if (e < from) continue;
-    const startCount = s > from ? s : from;
-    const ms = e.getTime() - startCount.getTime();
-    if (ms > 0) total += ms / (1000 * 60 * 60 * 24 * 7);
+    const activeDates = getTripActiveDates(t);
+    for (const d of activeDates) {
+      if (d >= fromDay) totalDays += 1;
+    }
   }
-  return total;
+  return totalDays / 7;
 }
 
 /** Sum of pool reserved (linked goal remaining balance) for all not-yet-finished trips */
@@ -107,11 +104,25 @@ export function computeTripSpent(
   tripStart?: string | Date | null,
   tripEnd?: string | Date | null,
   linkedGoalId?: string | null,
+  tripNotes?: string | null,
 ): number {
   const { cleaned } = deduplicateTransactions(transactions);
   const s = parseLocalDateOnly(tripStart);
   const e = parseLocalDateOnly(tripEnd);
-  if (e) e.setHours(23, 59, 59, 999);
+  const syntheticTrip: FinanceTrip | null = s && e
+    ? {
+        id: tripId,
+        user_id: '',
+        name: '',
+        start_date: format(s, 'yyyy-MM-dd'),
+        end_date: format(e, 'yyyy-MM-dd'),
+        goal_id: linkedGoalId || null,
+        checklist: [],
+        notes: tripNotes ?? null,
+        created_at: '',
+        updated_at: '',
+      }
+    : null;
 
   let total = 0;
   for (const tx of cleaned) {
@@ -134,9 +145,9 @@ export function computeTripSpent(
     if (!isExplicitForThisTrip && txGoalId && !isLinkedGoalMatch) continue;
 
     let isDateMatch = false;
-    if (!txTripId && !txGoalId && s && e) {
+    if (!txTripId && !txGoalId && syntheticTrip) {
       const d = parseUkDate(tx.posted_at);
-      isDateMatch = d >= s && d <= e;
+      isDateMatch = isTripActiveAtDateTime(d, syntheticTrip, tx.posted_at);
     }
 
     if (isExplicitForThisTrip || isLinkedGoalMatch || isDateMatch) {

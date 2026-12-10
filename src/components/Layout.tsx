@@ -14,7 +14,7 @@ import { useWeeklyBoosts } from '@/hooks/useWeeklyBoosts';
 import { useWeekTypes } from '@/hooks/useWeekTypes';
 import { useFinanceTrips } from '@/hooks/useFinanceTrips';
 import { computePolicySnapshot } from '@/lib/policyEngine';
-import { getActiveTripOnDate } from '@/lib/tripEngine';
+import { getActiveTripAtDateTime } from '@/lib/tripEngine';
 import { checkAndTriggerDaily8pmNotification, checkAndTriggerDaily955pmNotification } from '@/lib/daily8pmNotification';
 import ErrorBoundary from '@/components/ErrorBoundary';
 
@@ -58,7 +58,7 @@ export default function Layout() {
   const { totalBoostThisWeek } = useWeeklyBoosts();
   const { weekTypeMap: wtMap } = useWeekTypes();
   const { trips } = useFinanceTrips();
-  const activeTrip = useMemo(() => getActiveTripOnDate(new Date(), trips), [trips]);
+  const activeTrip = useMemo(() => getActiveTripAtDateTime(new Date(), trips), [trips]);
 
   const snapshot = useMemo(() => {
     if (!assumptions) return null;

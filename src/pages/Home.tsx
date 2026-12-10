@@ -3,7 +3,7 @@ import { FinanceDashboard } from '@/components/finance/FinanceDashboard';
 import { TravelHome } from '@/components/finance/TravelHome';
 import { useFinanceTrips } from '@/hooks/useFinanceTrips';
 import { useFinanceData } from '@/hooks/useFinanceData';
-import { getActiveTripOnDate } from '@/lib/tripEngine';
+import { getActiveTripAtDateTime } from '@/lib/tripEngine';
 import { Button } from '@/components/ui/button';
 import { Plane } from 'lucide-react';
 
@@ -12,7 +12,7 @@ export default function Home() {
   const { goals, transactions, categories, loading: financeLoading, settings } = useFinanceData();
   const [forceBudget, setForceBudget] = useState(false);
 
-  const activeTrip = getActiveTripOnDate(new Date(), trips);
+  const activeTrip = getActiveTripAtDateTime(new Date(), trips);
 
   if (!tripsLoading && !financeLoading && activeTrip && !forceBudget) {
     const goal = activeTrip.goal_id ? goals.find(g => g.id === activeTrip.goal_id) || null : null;

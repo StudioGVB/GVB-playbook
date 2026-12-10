@@ -34,6 +34,172 @@ export function parseLocalDateOnly(value: string | Date | null | undefined): Dat
   return new Date(fallback.getFullYear(), fallback.getMonth(), fallback.getDate());
 }
 
+/**
+ * Schedule metadata stored inside `finance_trips.notes` as a backwards-compatible JSON envelope
+ * (same pattern as `goalArchive.ts` / `overspendCover.ts` — requires no DB schema changes).
+ */
+export interface TripScheduleMeta {
+  /** Optional 24h departure time on start_date ("HH:mm", e.g. "17:00"). Null = 00:00 (all day). */
+  start_time: string | null;
+  /** Optional 24h return time on end_date ("HH:mm", e.g. "15:00"). Null = 23:59 (all day). */
+  end_time: string | null;
+  /** Sorted unique "YYYY-MM-DD" dates within [start_date, end_date] when the user is back home. */
+  excluded_dates: string[];
+  /** Preserved plain-text user notes. */
+  user_notes: string;
+  /**
+   * Overspend amount (in base currency) that was left absorbed by Weekly Budget / Stash
+   * when settling a trip whose spend exceeded its linked Travel Pool.
+   * Ensures `totalFundedBudget` does not artificially inflate when excess transactions are stamped with `goal_id`.
+   */
+  settled_overspend_base?: number;
+}
+
+const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function normalizeTimeString(val: unknown): string | null {
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim();
+  return TIME_RE.test(trimmed) ? trimmed : null;
+}
+
+export function parseTimeToMinutes(val: string | null | undefined): number | null {
+  const norm = normalizeTimeString(val);
+  if (!norm) return null;
+  const [h, m] = norm.split(':').map(Number);
+  return h * 60 + m;
+}
+
+export function parseTripScheduleMeta(notes?: string | null): TripScheduleMeta {
+  const empty: TripScheduleMeta = {
+    start_time: null,
+    end_time: null,
+    excluded_dates: [],
+    user_notes: '',
+    settled_overspend_base: 0,
+  };
+  if (!notes) return empty;
+  const trimmed = String(notes).trim();
+  if (!trimmed) return empty;
+
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        (parsed.__trip_schedule === true ||
+          'start_time' in parsed ||
+          'end_time' in parsed ||
+          'excluded_dates' in parsed ||
+          'user_notes' in parsed ||
+          'settled_overspend_base' in parsed)
+      ) {
+        const rawExcl = Array.isArray(parsed.excluded_dates) ? parsed.excluded_dates : [];
+        const excluded: string[] = Array.from(
+          new Set<string>(
+            rawExcl
+              .filter((d: unknown): d is string => typeof d === 'string' && DATE_KEY_RE.test(d.trim()))
+              .map((d: string) => d.trim()),
+          ),
+        ).sort();
+
+        const rawSettledOver = Number(parsed.settled_overspend_base);
+        const settledOverspend =
+          Number.isFinite(rawSettledOver) && rawSettledOver > 0
+            ? Math.round(rawSettledOver * 100) / 100
+            : 0;
+
+        return {
+          start_time: normalizeTimeString(parsed.start_time),
+          end_time: normalizeTimeString(parsed.end_time),
+          excluded_dates: excluded,
+          user_notes: typeof parsed.user_notes === 'string' ? parsed.user_notes : '',
+          settled_overspend_base: settledOverspend,
+        };
+      }
+    } catch {
+      // Plain text that happens to start with '{'
+    }
+  }
+
+  return {
+    ...empty,
+    user_notes: notes,
+  };
+}
+
+export function buildTripNotesWithSchedule(
+  existingNotes: string | null | undefined,
+  patch: Partial<TripScheduleMeta>,
+  bounds?: { start_date?: string | null; end_date?: string | null },
+): string | null {
+  const current = parseTripScheduleMeta(existingNotes);
+  const nextStart = patch.start_time !== undefined ? normalizeTimeString(patch.start_time) : current.start_time;
+  const nextEnd = patch.end_time !== undefined ? normalizeTimeString(patch.end_time) : current.end_time;
+  const nextUserNotes = patch.user_notes !== undefined ? patch.user_notes : current.user_notes;
+  const rawNextOver =
+    patch.settled_overspend_base !== undefined
+      ? Number(patch.settled_overspend_base)
+      : Number(current.settled_overspend_base || 0);
+  const nextSettledOverspend =
+    Number.isFinite(rawNextOver) && rawNextOver > 0.005
+      ? Math.round(rawNextOver * 100) / 100
+      : 0;
+
+  let nextExcluded = patch.excluded_dates !== undefined ? patch.excluded_dates : current.excluded_dates;
+  nextExcluded = Array.from(
+    new Set(
+      nextExcluded
+        .filter((d): d is string => typeof d === 'string' && DATE_KEY_RE.test(d.trim()))
+        .map(d => d.trim()),
+    ),
+  ).sort();
+
+  // Prune excluded dates outside the trip's [start_date, end_date] if bounds are given
+  if (bounds?.start_date && bounds?.end_date) {
+    const minKey = bounds.start_date.slice(0, 10);
+    const maxKey = bounds.end_date.slice(0, 10);
+    nextExcluded = nextExcluded.filter(d => d >= minKey && d <= maxKey);
+  }
+
+  if (!nextStart && !nextEnd && nextExcluded.length === 0 && nextSettledOverspend <= 0) {
+    return nextUserNotes.trim() ? nextUserNotes : null;
+  }
+
+  return JSON.stringify({
+    __trip_schedule: true,
+    start_time: nextStart,
+    end_time: nextEnd,
+    excluded_dates: nextExcluded,
+    user_notes: nextUserNotes,
+    ...(nextSettledOverspend > 0 ? { settled_overspend_base: nextSettledOverspend } : {}),
+  });
+}
+
+/** Returns the set of excluded YYYY-MM-DD date keys for a trip */
+export function getTripExcludedDateSet(trip: Pick<FinanceTrip, 'notes'>): Set<string> {
+  return new Set(parseTripScheduleMeta(trip.notes).excluded_dates);
+}
+
+/** Returns all active (non-excluded) calendar Dates inside a trip's [start_date, end_date] window */
+export function getTripActiveDates(trip: Pick<FinanceTrip, 'start_date' | 'end_date' | 'notes'>): Date[] {
+  const s = parseLocalDateOnly(trip.start_date);
+  const e = parseLocalDateOnly(trip.end_date);
+  if (!s || !e || e < s) return [];
+  const excluded = getTripExcludedDateSet(trip);
+  const totalSpan = differenceInCalendarDays(e, s) + 1;
+  const dates: Date[] = [];
+  for (let i = 0; i < totalSpan; i++) {
+    const d = addDays(s, i);
+    if (!excluded.has(format(d, 'yyyy-MM-dd'))) {
+      dates.push(d);
+    }
+  }
+  return dates;
+}
+
 /** Lightweight internal-transfer check (mirrors policyEngine without circular imports) */
 function isInternalTransferLike(tx: FinanceTransaction): boolean {
   if (tx.is_transfer) return true;
@@ -56,19 +222,70 @@ export function isTxExcludedFromTrip(tx: FinanceTransaction): boolean {
   return Boolean((tx.raw as any)?.exclude_from_trip === true);
 }
 
-/** True if a specific calendar day falls inside a trip's [start_date, end_date] inclusive window */
+/** True if a specific calendar day falls inside a trip's [start_date, end_date] window AND is not an excluded home day */
 export function isTripActiveOnDate(date: Date, trip: FinanceTrip): boolean {
   const s = parseLocalDateOnly(trip.start_date);
   const e = parseLocalDateOnly(trip.end_date);
   if (!s || !e) return false;
   const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  return d >= s && d <= e;
+  if (d < s || d > e) return false;
+  const excluded = getTripExcludedDateSet(trip);
+  return !excluded.has(format(d, 'yyyy-MM-dd'));
 }
 
-/** Returns the first trip whose [start_date, end_date] window contains `date`, or null */
+/**
+ * True if a specific date+time (e.g. a bank transaction timestamp or `new Date()`) falls inside a trip's
+ * active window, respecting both `excluded_dates` and optional `start_time` / `end_time`.
+ */
+export function isTripActiveAtDateTime(
+  dateTime: Date,
+  trip: FinanceTrip,
+  rawTimestamp?: string | Date | null,
+): boolean {
+  if (!isTripActiveOnDate(dateTime, trip)) return false;
+
+  const meta = parseTripScheduleMeta(trip.notes);
+  const startMin = parseTimeToMinutes(meta.start_time);
+  const endMin = parseTimeToMinutes(meta.end_time);
+  if (startMin === null && endMin === null) return true;
+
+  // Date-only strings without an explicit time (e.g. "2026-12-11") match the full day
+  if (typeof rawTimestamp === 'string' && !/T\d{2}:\d{2}/.test(rawTimestamp) && !/\d{2}:\d{2}/.test(rawTimestamp)) {
+    return true;
+  }
+
+  const s = parseLocalDateOnly(trip.start_date);
+  const e = parseLocalDateOnly(trip.end_date);
+  if (!s || !e) return false;
+
+  const d = new Date(dateTime.getFullYear(), dateTime.getMonth(), dateTime.getDate());
+  const txMin = dateTime.getHours() * 60 + dateTime.getMinutes();
+
+  if (startMin !== null && isSameDay(d, s) && txMin < startMin) {
+    return false;
+  }
+  if (endMin !== null && isSameDay(d, e) && txMin > endMin) {
+    return false;
+  }
+  return true;
+}
+
+/** Returns the first trip active on calendar `date` (respecting excluded home days), or null */
 export function getActiveTripOnDate(date: Date, trips: FinanceTrip[]): FinanceTrip | null {
   for (const t of trips) {
     if (isTripActiveOnDate(date, t)) return t;
+  }
+  return null;
+}
+
+/** Returns the first trip active at the exact `dateTime` (respecting start_time, end_time, and excluded home days), or null */
+export function getActiveTripAtDateTime(
+  dateTime: Date,
+  trips: FinanceTrip[],
+  rawTimestamp?: string | Date | null,
+): FinanceTrip | null {
+  for (const t of trips) {
+    if (isTripActiveAtDateTime(dateTime, t, rawTimestamp)) return t;
   }
   return null;
 }
@@ -95,8 +312,8 @@ export function getTripStatus(trip: FinanceTrip, now: Date = new Date()): TripSt
  * 3. Explicit `tx.trip_id` always binds the transaction to that trip.
  * 4. Explicit `tx.goal_id` matching a trip's linked `goal_id` binds the transaction to that trip;
  *    if `tx.goal_id` points to a DIFFERENT non-trip pot, it stays in that pot and is NOT auto-captured by a trip.
- * 5. Otherwise, any variable expense (or friend payback refund) posted on a date within a trip's `[start_date, end_date]`
- *    is automatically captured by that trip (fixes the bug where Postgres `is_travel_spend DEFAULT false` dropped 100% of card spend).
+ * 5. Otherwise, any variable expense (or friend payback refund) posted within a trip's active `[start_date/time, end_date/time]`
+ *    window (excluding any user-excluded home days) is automatically captured by that trip.
  */
 export function resolveTripForTransaction(
   tx: FinanceTransaction,
@@ -131,10 +348,10 @@ export function resolveTripForTransaction(
     return linkedTrip;
   }
 
-  // 3. Automatic date-window capture during holiday dates
+  // 3. Automatic date & time window capture during active holiday hours (respecting start_time, end_time, excluded_dates)
   const txDate = parseUkDate(tx.posted_at);
   if (!txDate || isNaN(txDate.getTime())) return null;
-  return getActiveTripOnDate(txDate, trips);
+  return getActiveTripAtDateTime(txDate, trips, tx.posted_at);
 }
 
 /**
@@ -176,16 +393,19 @@ export interface TripDailyBucket {
   transactions: FinanceTransaction[];
   isFuture: boolean;
   isToday: boolean;
+  isExcluded?: boolean;
 }
 
 export interface TripPoolStats {
   status: TripStatus;
   hasLinkedPool: boolean;
   totalDays: number;
-  dayIndex: number;           // 1..totalDays (clamped)
-  daysRemaining: number;      // inclusive of today while active (1..totalDays)
+  excludedDaysCount: number;
+  scheduleMeta: TripScheduleMeta;
+  dayIndex: number;           // 1..totalDays (clamped, counting active non-excluded days)
+  daysRemaining: number;      // inclusive of today while active (counting active non-excluded days)
   daysUntilTrip: number;      // >0 if upcoming
-  daysLeftAfterToday: number; // 0 on last day
+  daysLeftAfterToday: number; // active non-excluded days strictly after today
 
   /** Total money funded for this trip (current assigned_amount + already-settled pot spends) in base currency */
   totalFundedBudget: number;
@@ -199,9 +419,9 @@ export interface TripPoolStats {
   unsettledTransactions: FinanceTransaction[];
   /** Net total spent across pre-trip + on-trip (settledSpent + unsettledSpent) */
   totalSpent: number;
-  /** Pre-trip bookings dated before trip.start_date */
+  /** Pre-trip bookings dated before trip start (or before departure time on day 1) */
   preTripSpent: number;
-  /** On-trip spending dated on or after trip.start_date */
+  /** On-trip spending dated on or after trip start */
   onTripSpent: number;
   /** True remaining balance in the travel pool (can be negative if overspent!) */
   poolRemaining: number;
@@ -214,7 +434,7 @@ export interface TripPoolStats {
 
   /** Budget available at Day 1 start after pre-trip bookings */
   groundBudget: number;
-  /** Even baseline daily target across trip days on the ground */
+  /** Even baseline daily target across active trip days on the ground */
   dailyBudgetEven: number;
   /** Net spend today */
   spentToday: number;
@@ -225,7 +445,7 @@ export interface TripPoolStats {
   /** Percentage of today's allowance used (0..100) */
   todayPctUsed: number;
 
-  /** Average daily burn across elapsed days of the trip */
+  /** Average daily burn across elapsed active days of the trip */
   dailyBurnRate: number;
   /** Projected total on-trip spend at current burn rate */
   projectedOnTripEnd: number;
@@ -236,7 +456,7 @@ export interface TripPoolStats {
 
   /** All deduplicated transactions belonging to this trip (newest first) */
   tripTransactions: FinanceTransaction[];
-  /** Day-by-day breakdown across trip window */
+  /** Day-by-day breakdown across trip window (excluded home days flagged with isExcluded: true) */
   dailyBreakdown: TripDailyBucket[];
   maxDaySpend: number;
   /** True if there are unsettled transactions OR the trip is past with unsettled spend */
@@ -265,25 +485,42 @@ export function computeTripPoolStats(params: {
   const end = parseLocalDateOnly(trip.end_date);
   const status = getTripStatus(trip, now);
 
-  const totalDays = start && end ? Math.max(1, differenceInCalendarDays(end, start) + 1) : 1;
+  const scheduleMeta = parseTripScheduleMeta(trip.notes);
+  const excludedSet = getTripExcludedDateSet(trip);
+  const activeDates = getTripActiveDates(trip);
+  const totalSpanDays = start && end ? Math.max(1, differenceInCalendarDays(end, start) + 1) : 1;
+  const excludedDaysCount = start && end ? Math.max(0, totalSpanDays - activeDates.length) : 0;
+
+  const totalDays = Math.max(1, activeDates.length || totalSpanDays);
+  const elapsedActiveCount = activeDates.filter(d => d <= today).length;
+  const remainingActiveInclusive = activeDates.filter(d => d >= today).length;
+  const remainingActiveAfterToday = activeDates.filter(d => d > today).length;
+
   const dayIndex = start
-    ? Math.min(totalDays, Math.max(1, differenceInCalendarDays(today, start) + 1))
+    ? activeDates.length > 0
+      ? Math.min(totalDays, Math.max(1, elapsedActiveCount))
+      : Math.min(totalDays, Math.max(1, differenceInCalendarDays(today, start) + 1))
     : 1;
   const daysRemaining = end
     ? status === 'upcoming'
       ? totalDays
       : status === 'past'
       ? 0
+      : activeDates.length > 0
+      ? remainingActiveInclusive
       : Math.max(1, differenceInCalendarDays(end, today) + 1)
     : 1;
   const daysLeftAfterToday = end && status === 'active'
-    ? Math.max(0, differenceInCalendarDays(end, today))
+    ? activeDates.length > 0
+      ? remainingActiveAfterToday
+      : Math.max(0, differenceInCalendarDays(end, today))
     : 0;
   const daysUntilTrip = start && status === 'upcoming'
     ? Math.max(0, differenceInCalendarDays(start, today))
     : 0;
 
   const tripTransactions = getTripTransactions(trip, transactions, allTrips);
+  const startMin = parseTimeToMinutes(scheduleMeta.start_time);
 
   let settledSpent = 0;
   let unsettledSpent = 0;
@@ -294,7 +531,8 @@ export function computeTripPoolStats(params: {
 
   for (const tx of tripTransactions) {
     const net = tripTxNetBase(tx);
-    const txDate = startOfDay(parseUkDate(tx.posted_at));
+    const txDateTime = parseUkDate(tx.posted_at);
+    const txDate = startOfDay(txDateTime);
     const isAlreadyDeductedFromGoal = Boolean(trip.goal_id && (tx as any).goal_id === trip.goal_id);
 
     if (isAlreadyDeductedFromGoal) {
@@ -304,14 +542,23 @@ export function computeTripPoolStats(params: {
       unsettledTransactions.push(tx);
     }
 
-    if (start && txDate < start) {
+    const hasExplicitTime =
+      typeof tx.posted_at !== 'string' ||
+      /T\d{2}:\d{2}/.test(tx.posted_at) ||
+      /\d{2}:\d{2}/.test(tx.posted_at);
+    const txMin = txDateTime.getHours() * 60 + txDateTime.getMinutes();
+    const isBeforeStart =
+      Boolean(start) &&
+      (txDate < start! ||
+        (isSameDay(txDate, start!) && startMin !== null && hasExplicitTime && txMin < startMin));
+
+    if (isBeforeStart) {
       preTripSpent += net;
     } else {
       onTripSpent += net;
-    }
-
-    if (isSameDay(txDate, today)) {
-      spentToday += net;
+      if (isSameDay(txDate, today)) {
+        spentToday += net;
+      }
     }
   }
 
@@ -327,15 +574,19 @@ export function computeTripPoolStats(params: {
   const currentAssignedBase = goal
     ? Math.round(convertToBase(goal.assigned_amount || 0, goal.currency || 'GBP') * 100) / 100
     : 0;
+  const settledOverspendBase = hasLinkedPool
+    ? Math.max(0, Number(scheduleMeta.settled_overspend_base) || 0)
+    : 0;
 
   // Total funded budget = what's currently still in assigned_amount + what was already deducted via goal_id
+  // minus any overspend that was settled onto Weekly Budget instead of being funded by the pot.
   const totalFundedBudget = Math.max(
     0,
-    Math.round((currentAssignedBase + Math.max(0, settledSpent)) * 100) / 100,
+    Math.round((currentAssignedBase + Math.max(0, settledSpent) - settledOverspendBase) * 100) / 100,
   );
 
-  // Live remaining = currentAssignedBase - unsettledSpent (exact, zero double-deduction!)
-  const poolRemaining = Math.round((currentAssignedBase - unsettledSpent) * 100) / 100;
+  // Live remaining = currentAssignedBase - unsettledSpent - settledOverspendBase (exact, zero double-deduction!)
+  const poolRemaining = Math.round((currentAssignedBase - unsettledSpent - settledOverspendBase) * 100) / 100;
   const poolRemainingClamped = Math.max(0, poolRemaining);
   const overspentAmount = poolRemaining < 0 ? Math.abs(poolRemaining) : 0;
   const pctUsed = totalFundedBudget > 0 ? (Math.max(0, totalSpent) / totalFundedBudget) * 100 : 0;
@@ -354,31 +605,39 @@ export function computeTripPoolStats(params: {
     ? 100
     : 0;
 
-  const elapsedDays = status === 'active' ? dayIndex : status === 'past' ? totalDays : 0;
+  const elapsedDays = status === 'active'
+    ? (activeDates.length > 0 ? elapsedActiveCount : dayIndex)
+    : status === 'past'
+    ? totalDays
+    : 0;
   const dailyBurnRate = elapsedDays > 0 ? Math.max(0, onTripSpent) / elapsedDays : 0;
   const projectedOnTripEnd = status === 'active'
     ? Math.max(0, onTripSpent) + dailyBurnRate * daysLeftAfterToday
     : Math.max(0, onTripSpent);
   const projectedTotalEnd = Math.max(0, preTripSpent) + projectedOnTripEnd;
 
-  const idealOnTripSpentByNow = (dayIndex / totalDays) * Math.max(0, groundBudget);
+  const idealOnTripSpentByNow = (elapsedDays / totalDays) * Math.max(0, groundBudget);
   const pacingDelta = Math.round((onTripSpent - idealOnTripSpentByNow) * 100) / 100;
 
-  // Day-by-day breakdown
+  // Day-by-day breakdown across the full [start, end] span (with excluded home days marked)
   const dailyBreakdown: TripDailyBucket[] = [];
   if (start && end) {
-    for (let i = 0; i < totalDays; i++) {
+    let activeDayCounter = 0;
+    for (let i = 0; i < totalSpanDays; i++) {
       const d = addDays(start, i);
+      const isExcluded = excludedSet.has(format(d, 'yyyy-MM-dd'));
+      if (!isExcluded) activeDayCounter += 1;
       const dayTxs = tripTransactions.filter(tx => isSameDay(startOfDay(parseUkDate(tx.posted_at)), d));
       const spent = Math.round(dayTxs.reduce((s, tx) => s + tripTxNetBase(tx), 0) * 100) / 100;
       dailyBreakdown.push({
         date: d,
-        dayNum: i + 1,
+        dayNum: isExcluded ? 0 : activeDayCounter,
         spent,
         txCount: dayTxs.length,
         transactions: dayTxs,
         isFuture: d > today,
         isToday: isSameDay(d, today),
+        isExcluded,
       });
     }
   }
@@ -390,6 +649,8 @@ export function computeTripPoolStats(params: {
     status,
     hasLinkedPool,
     totalDays,
+    excludedDaysCount,
+    scheduleMeta,
     dayIndex,
     daysRemaining,
     daysUntilTrip,
@@ -710,13 +971,13 @@ export function computeTripOverspendByTxId(params: {
   } = params;
 
   const result = new Map<string, TripExcessTxInfo>();
-  if (!trips || trips.length === 0 || !goals || goals.length === 0) return result;
+  if (!trips || trips.length === 0) return result;
 
   const cleanedTxs = alreadyDeduplicated
     ? transactions
     : deduplicateTransactions(transactions).cleaned;
 
-  const goalById = new Map(goals.map(g => [g.id, g]));
+  const goalById = new Map((goals || []).map(g => [g.id, g]));
 
   // Group matched trip transactions by trip.id in a single pass
   const txsByTripId = new Map<string, FinanceTransaction[]>();
@@ -730,7 +991,11 @@ export function computeTripOverspendByTxId(params: {
 
   for (const trip of trips) {
     const linkedGoal = trip.goal_id ? goalById.get(trip.goal_id) || null : null;
-    if (!linkedGoal) continue;
+    // If trip has a goal_id that isn't in `goals` (e.g. caller omitted goals or legacy deleted goal), skip safely.
+    if (trip.goal_id && !linkedGoal) continue;
+    // If trip has NO linked pool at all: for past trips leave historical weeks untouched;
+    // for active/upcoming trips treat potBudget as £0 so spend flows into Weekly Budget instead of vanishing.
+    if (!trip.goal_id && getTripStatus(trip) === 'past') continue;
 
     const tripTxs = txsByTripId.get(trip.id);
     if (!tripTxs || tripTxs.length === 0) continue;
@@ -741,15 +1006,19 @@ export function computeTripOverspendByTxId(params: {
       return diff !== 0 ? diff : a.id.localeCompare(b.id);
     });
 
-    // Compute total funded budget for this trip pot (current assigned + already-settled pot spends)
-    let settledSpent = 0;
-    for (const tx of tripTxs) {
-      if (trip.goal_id && (tx as any).goal_id === trip.goal_id) {
-        settledSpent += tripTxNetBase(tx);
+    // Compute total funded budget for this trip pot (current assigned + already-settled pot spends - settled overspend)
+    let potBudget = 0;
+    if (linkedGoal) {
+      let settledSpent = 0;
+      for (const tx of tripTxs) {
+        if (trip.goal_id && (tx as any).goal_id === trip.goal_id) {
+          settledSpent += tripTxNetBase(tx);
+        }
       }
+      const settledOverspendBase = Math.max(0, Number(parseTripScheduleMeta(trip.notes).settled_overspend_base) || 0);
+      const currentAssignedBase = Math.round(convertToBase(linkedGoal.assigned_amount || 0, linkedGoal.currency || 'GBP') * 100) / 100;
+      potBudget = Math.max(0, Math.round((currentAssignedBase + Math.max(0, settledSpent) - settledOverspendBase) * 100) / 100);
     }
-    const currentAssignedBase = Math.round(convertToBase(linkedGoal.assigned_amount || 0, linkedGoal.currency || 'GBP') * 100) / 100;
-    const potBudget = Math.max(0, Math.round((currentAssignedBase + Math.max(0, settledSpent)) * 100) / 100);
 
     let runningSpend = 0;
     for (const tx of tripTxs) {

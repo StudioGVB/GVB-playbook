@@ -9,8 +9,8 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
-import { Plane, Calendar as CalendarIcon, Wallet, TrendingDown, Check, Trash2, Plus, Pencil, Receipt, History as HistoryIcon, Eye, Sparkles } from 'lucide-react';
-import { format, differenceInCalendarDays } from 'date-fns';
+import { Plane, Calendar as CalendarIcon, Wallet, TrendingDown, Check, Trash2, Plus, Pencil, Receipt, History as HistoryIcon, Eye, Sparkles, Clock, Home as HomeIcon, X } from 'lucide-react';
+import { format, differenceInCalendarDays, addDays } from 'date-fns';
 import { useFinanceData } from '@/hooks/useFinanceData';
 import { useFinanceAssumptions } from '@/hooks/useFinanceAssumptions';
 import { useFixedExpenses } from '@/hooks/useFixedExpenses';
@@ -19,7 +19,7 @@ import { useWeekTypes } from '@/hooks/useWeekTypes';
 import { useFinanceTrips, type FinanceTrip, type TripChecklistItem } from '@/hooks/useFinanceTrips';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { computePolicySnapshot } from '@/lib/policyEngine';
-import { computeTripPoolStats, getTripStatus, parseLocalDateOnly } from '@/lib/tripEngine';
+import { buildTripNotesWithSchedule, computeTripPoolStats, getTripStatus, parseLocalDateOnly, parseTripScheduleMeta } from '@/lib/tripEngine';
 import { isGoalArchived } from '@/lib/goalArchive';
 import { formatCurrency } from '@/lib/financeUtils';
 import { cn } from '@/lib/utils';
@@ -414,6 +414,18 @@ function TripPanel({
 
   const tripStart = parseLocalDateOnly(trip.start_date);
   const tripEnd = parseLocalDateOnly(trip.end_date);
+  const scheduleMeta = useMemo(() => parseTripScheduleMeta(trip.notes), [trip.notes]);
+  const excludedDateSet = useMemo(() => new Set(scheduleMeta.excluded_dates), [scheduleMeta.excluded_dates]);
+
+  const spanDates = useMemo(() => {
+    if (!tripStart || !tripEnd || tripEnd < tripStart) return [] as Date[];
+    const count = differenceInCalendarDays(tripEnd, tripStart) + 1;
+    // Guard against accidentally massive ranges
+    const safeCount = Math.min(count, 366);
+    const list: Date[] = [];
+    for (let i = 0; i < safeCount; i++) list.push(addDays(tripStart, i));
+    return list;
+  }, [trip.start_date, trip.end_date]);
 
   const tripRange: DateRange | undefined = useMemo(() => {
     if (!tripStart || !tripEnd) return undefined;
@@ -422,11 +434,51 @@ function TripPanel({
 
   const handleRangeChange = async (range: DateRange | undefined) => {
     if (!range?.from) return;
+    const nextStart = format(range.from, 'yyyy-MM-dd');
+    const nextEnd = range.to ? format(range.to, 'yyyy-MM-dd') : nextStart;
+    const nextNotes = buildTripNotesWithSchedule(trip.notes, {}, { start_date: nextStart, end_date: nextEnd });
     await onUpdate({
-      start_date: format(range.from, 'yyyy-MM-dd'),
-      end_date: range.to ? format(range.to, 'yyyy-MM-dd') : format(range.from, 'yyyy-MM-dd'),
+      start_date: nextStart,
+      end_date: nextEnd,
+      notes: nextNotes,
     }, true);
     toast.success('Trip dates saved');
+  };
+
+  const handleTimeChange = async (field: 'start_time' | 'end_time', rawVal: string) => {
+    const val = rawVal.trim() ? rawVal.trim() : null;
+    const nextNotes = buildTripNotesWithSchedule(
+      trip.notes,
+      { [field]: val },
+      { start_date: trip.start_date, end_date: trip.end_date },
+    );
+    await onUpdate({ notes: nextNotes }, true);
+  };
+
+  const handleToggleExcludedDate = async (dateKey: string) => {
+    const currentlyExcluded = excludedDateSet.has(dateKey);
+    if (!currentlyExcluded && spanDates.length > 0 && scheduleMeta.excluded_dates.length >= spanDates.length - 1) {
+      toast.error('Keep at least 1 active away day in your trip');
+      return;
+    }
+    const nextExcluded = currentlyExcluded
+      ? scheduleMeta.excluded_dates.filter(d => d !== dateKey)
+      : [...scheduleMeta.excluded_dates, dateKey].sort();
+    const nextNotes = buildTripNotesWithSchedule(
+      trip.notes,
+      { excluded_dates: nextExcluded },
+      { start_date: trip.start_date, end_date: trip.end_date },
+    );
+    await onUpdate({ notes: nextNotes }, true);
+  };
+
+  const handleClearExcludedDates = async () => {
+    const nextNotes = buildTripNotesWithSchedule(
+      trip.notes,
+      { excluded_dates: [] },
+      { start_date: trip.start_date, end_date: trip.end_date },
+    );
+    await onUpdate({ notes: nextNotes }, true);
   };
 
   const handleSaveName = async () => {
@@ -471,7 +523,7 @@ function TripPanel({
     [trip, linkedGoal, transactions, allTrips, convertToBase],
   );
 
-  const tripDays = tripStart && tripEnd ? differenceInCalendarDays(tripEnd, tripStart) + 1 : 0;
+  const tripDays = tripStart && tripEnd ? stats.totalDays : 0;
   const tripWeeks = tripDays / 7;
   const isActive = stats.status === 'active';
   const isUpcoming = stats.status === 'upcoming';
@@ -554,13 +606,13 @@ function TripPanel({
 
         {/* Two-column meta grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-border">
-          {/* Trip dates */}
+          {/* Trip dates, times & excluded home days */}
           <div className="p-4 sm:p-6 space-y-3">
             <div className="flex items-center gap-2">
               <div className="w-7 h-7 rounded-lg bg-sky-500/10 flex items-center justify-center">
                 <CalendarIcon className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
               </div>
-              <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Trip dates</p>
+              <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Trip schedule</p>
             </div>
             <Popover>
               <PopoverTrigger asChild>
@@ -588,12 +640,200 @@ function TripPanel({
                 />
               </PopoverContent>
             </Popover>
+
             {tripStart && tripEnd && (
-              <div className="flex items-center gap-4 text-xs text-muted-foreground">
-                <span><span className="font-black text-foreground tabular-nums text-sm">{tripDays}</span> days</span>
-                <span className="text-border">·</span>
-                <span><span className="font-black text-foreground tabular-nums text-sm">{tripWeeks.toFixed(1)}</span> weeks</span>
-              </div>
+              <>
+                {/* Optional Leave / Return times */}
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                      <Clock className="w-3 h-3 text-sky-500" />
+                      Leave time
+                    </label>
+                    <div className="relative flex items-center">
+                      <Input
+                        type="time"
+                        value={scheduleMeta.start_time || ''}
+                        onChange={(e) => handleTimeChange('start_time', e.target.value)}
+                        className="h-9 text-xs font-semibold tabular-nums pr-7"
+                      />
+                      {scheduleMeta.start_time && (
+                        <button
+                          type="button"
+                          onClick={() => handleTimeChange('start_time', '')}
+                          title="Clear leave time"
+                          className="absolute right-2 text-muted-foreground hover:text-foreground"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                      <Clock className="w-3 h-3 text-sky-500" />
+                      Return time
+                    </label>
+                    <div className="relative flex items-center">
+                      <Input
+                        type="time"
+                        value={scheduleMeta.end_time || ''}
+                        onChange={(e) => handleTimeChange('end_time', e.target.value)}
+                        className="h-9 text-xs font-semibold tabular-nums pr-7"
+                      />
+                      {scheduleMeta.end_time && (
+                        <button
+                          type="button"
+                          onClick={() => handleTimeChange('end_time', '')}
+                          title="Clear return time"
+                          className="absolute right-2 text-muted-foreground hover:text-foreground"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Exclude home days picker */}
+                {spanDates.length > 1 && (
+                  <div className="space-y-2 pt-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <Popover>
+                        <PopoverTrigger asChild>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-8 text-xs font-semibold gap-1.5 border-dashed"
+                          >
+                            <HomeIcon className="w-3.5 h-3.5 text-muted-foreground" />
+                            <span>Exclude home days</span>
+                            {scheduleMeta.excluded_dates.length > 0 && (
+                              <Badge variant="secondary" className="h-4 px-1.5 text-[10px] font-bold ml-0.5">
+                                {scheduleMeta.excluded_dates.length}
+                              </Badge>
+                            )}
+                          </Button>
+                        </PopoverTrigger>
+                        <PopoverContent className="w-[300px] sm:w-[340px] p-3.5 space-y-3" align="start">
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <p className="text-xs font-bold text-foreground">Days back home</p>
+                              <p className="text-[11px] text-muted-foreground leading-snug mt-0.5">
+                                Tap any days you're home — they stay in your normal weekly budget and won't count as trip days.
+                              </p>
+                            </div>
+                            {scheduleMeta.excluded_dates.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={handleClearExcludedDates}
+                                className="text-[11px] font-semibold text-sky-600 hover:underline shrink-0"
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-4 sm:grid-cols-5 gap-1.5 max-h-[240px] overflow-y-auto pr-0.5">
+                            {spanDates.map((d) => {
+                              const key = format(d, 'yyyy-MM-dd');
+                              const isExcluded = excludedDateSet.has(key);
+                              return (
+                                <button
+                                  type="button"
+                                  key={key}
+                                  onClick={() => handleToggleExcludedDate(key)}
+                                  className={cn(
+                                    'rounded-lg border px-1.5 py-1.5 text-center transition-all cursor-pointer flex flex-col items-center justify-center',
+                                    isExcluded
+                                      ? 'border-dashed border-amber-400 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                                      : 'border-border bg-card hover:border-sky-400 hover:bg-sky-50/50 dark:hover:bg-sky-950/30 text-foreground',
+                                  )}
+                                >
+                                  <span className="text-[9px] font-semibold uppercase tracking-wider text-muted-foreground leading-none">
+                                    {format(d, 'EEE')}
+                                  </span>
+                                  <span className={cn('text-xs font-bold tabular-nums leading-tight mt-0.5', isExcluded && 'line-through')}>
+                                    {format(d, 'd MMM')}
+                                  </span>
+                                  <span className={cn('text-[8px] font-bold uppercase tracking-wider mt-0.5 leading-none', isExcluded ? 'text-amber-700 dark:text-amber-400' : 'text-sky-600')}>
+                                    {isExcluded ? 'Home' : 'Away'}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </PopoverContent>
+                      </Popover>
+
+                      {scheduleMeta.excluded_dates.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleClearExcludedDates}
+                          className="text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                        >
+                          Reset home days
+                        </button>
+                      )}
+                    </div>
+
+                    {scheduleMeta.excluded_dates.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {scheduleMeta.excluded_dates.map((key) => {
+                          const d = parseLocalDateOnly(key);
+                          return (
+                            <span
+                              key={key}
+                              className="inline-flex items-center gap-1 rounded-full border border-dashed border-amber-400/70 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300"
+                            >
+                              {d ? format(d, 'EEE d MMM') : key}
+                              <button
+                                type="button"
+                                onClick={() => handleToggleExcludedDate(key)}
+                                className="hover:text-foreground ml-0.5"
+                                title="Include day in trip again"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Summary strip */}
+                <div className="flex items-center gap-3 flex-wrap text-xs text-muted-foreground pt-0.5">
+                  <span>
+                    <span className="font-black text-foreground tabular-nums text-sm">{tripDays}</span>{' '}
+                    {stats.excludedDaysCount > 0 ? 'away days' : 'days'}
+                  </span>
+                  <span className="text-border">·</span>
+                  <span>
+                    <span className="font-black text-foreground tabular-nums text-sm">{tripWeeks.toFixed(1)}</span> weeks
+                  </span>
+                  {stats.excludedDaysCount > 0 && (
+                    <>
+                      <span className="text-border">·</span>
+                      <span className="text-amber-700 dark:text-amber-400 font-semibold">
+                        {stats.excludedDaysCount} home excluded
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                {(scheduleMeta.start_time || scheduleMeta.end_time) && (
+                  <p className="text-[11px] text-muted-foreground leading-snug">
+                    {scheduleMeta.start_time && `Before ${scheduleMeta.start_time} on ${format(tripStart, 'EEE d MMM')}`}
+                    {scheduleMeta.start_time && scheduleMeta.end_time && ' and '}
+                    {scheduleMeta.end_time && `after ${scheduleMeta.end_time} on ${format(tripEnd, 'EEE d MMM')}`}
+                    {' '}stays in your normal weekly budget.
+                  </p>
+                )}
+              </>
             )}
           </div>
 

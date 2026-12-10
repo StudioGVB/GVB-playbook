@@ -48,7 +48,7 @@ import { useWeekTypes } from '@/hooks/useWeekTypes';
 import { formatCurrency } from '@/lib/financeUtils';
 import { deduplicateTransactions } from '@/lib/deduplication';
 import { computePolicySnapshot, computeWeekVariableSpend } from '@/lib/policyEngine';
-import { computeTripPoolStats, computeTripPacingAdvice, parseLocalDateOnly } from '@/lib/tripEngine';
+import { computeTripPoolStats, computeTripPacingAdvice, parseLocalDateOnly, parseTripScheduleMeta } from '@/lib/tripEngine';
 import { TripCategoryBreakdown } from '@/components/finance/TripCategoryBreakdown';
 import { LogTripExpenseDialog } from '@/components/finance/LogTripExpenseDialog';
 import { TripTransactionsList } from '@/components/finance/TripTransactionsList';
@@ -87,10 +87,12 @@ export function TravelHome({
   const [topUpAmount, setTopUpAmount] = useState('');
   const [toppingUp, setToppingUp] = useState(false);
 
+  const scheduleMeta = useMemo(() => parseTripScheduleMeta(trip.notes), [trip.notes]);
+
   const isWinterTheme = useMemo(() => {
-    const text = (trip.name + ' ' + (trip.notes || '')).toLowerCase();
+    const text = (trip.name + ' ' + (scheduleMeta.user_notes || '')).toLowerCase();
     return /winter|snow|ski|alps|iceland|lapland|chamonix|zermatt/i.test(text);
-  }, [trip]);
+  }, [trip.name, scheduleMeta.user_notes]);
 
   const dedupedTransactions = useMemo(
     () => deduplicateTransactions(transactions).cleaned,
@@ -300,12 +302,24 @@ export function TravelHome({
             <p className="text-[11px] sm:text-xs text-slate-500 flex items-center gap-1 mt-0.5 truncate">
               <CalendarIcon className="w-3 h-3 shrink-0 text-sky-500" />
               <span>
-                {startLocal && format(startLocal, 'd MMM')} – {endLocal && format(endLocal, 'd MMM')}
+                {startLocal && format(startLocal, 'd MMM')}
+                {scheduleMeta.start_time ? ` (${scheduleMeta.start_time})` : ''}
+                {' – '}
+                {endLocal && format(endLocal, 'd MMM')}
+                {scheduleMeta.end_time ? ` (${scheduleMeta.end_time})` : ''}
               </span>
               <span className="text-slate-300">·</span>
               <span>
                 {stats.daysRemaining}d left
               </span>
+              {stats.excludedDaysCount > 0 && (
+                <>
+                  <span className="text-slate-300 hidden sm:inline">·</span>
+                  <span className="hidden sm:inline text-slate-400">
+                    {stats.excludedDaysCount} home
+                  </span>
+                </>
+              )}
               {goal && (
                 <>
                   <span className="text-slate-300 hidden sm:inline">·</span>
@@ -819,13 +833,41 @@ export function TravelHome({
 
           <div className="space-y-1">
             {visibleDays.map(d => {
+              const dayKey = format(d.date, 'yyyy-MM-dd');
+              if (d.isExcluded && d.spent === 0) {
+                return (
+                  <div
+                    key={dayKey}
+                    className="w-full flex items-center gap-2 sm:gap-3 py-1.5 px-2 rounded-xl border border-dashed border-slate-200 bg-slate-50/60 dark:bg-muted/20 opacity-75"
+                  >
+                    <div className="w-14 sm:w-20 flex-shrink-0">
+                      <p className="text-xs font-semibold leading-tight text-slate-400 line-through">
+                        {format(d.date, 'EEE d')}
+                      </p>
+                      <p className="text-[10px] text-slate-400 leading-tight mt-0.5">
+                        Home
+                      </p>
+                    </div>
+                    <div className="flex-1 flex items-center">
+                      <span className="text-[10px] font-medium text-slate-400 italic">
+                        Excluded — counts toward normal weekly budget
+                      </span>
+                    </div>
+                    <div className="w-16 sm:w-20 text-right flex-shrink-0">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        Paused
+                      </span>
+                    </div>
+                  </div>
+                );
+              }
               const pct = stats.maxDaySpend > 0 ? (Math.max(0, d.spent) / stats.maxDaySpend) * 100 : 0;
               const overBudget = d.spent > stats.dailyBudgetEven && stats.dailyBudgetEven > 0;
               const isSelected = Boolean(selectedDayFilter && isSameDay(selectedDayFilter, d.date));
               return (
                 <button
                   type="button"
-                  key={d.dayNum}
+                  key={dayKey}
                   onClick={() => setSelectedDayFilter(isSelected ? null : d.date)}
                   className={`w-full flex items-center gap-2 sm:gap-3 py-1.5 px-2 rounded-xl transition-colors text-left cursor-pointer active:scale-[0.99] ${
                     isSelected
@@ -840,7 +882,7 @@ export function TravelHome({
                       {format(d.date, 'EEE d')}
                     </p>
                     <p className="text-[10px] text-slate-400 leading-tight mt-0.5">
-                      {d.isToday ? 'Today' : `Day ${d.dayNum}`}
+                      {d.isExcluded ? 'Home' : d.isToday ? 'Today' : `Day ${d.dayNum}`}
                     </p>
                   </div>
 

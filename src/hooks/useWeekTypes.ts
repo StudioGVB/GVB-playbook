@@ -3,7 +3,8 @@ import { FinanceContext } from '@/contexts/FinanceContext';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { toast } from 'sonner';
-import { startOfWeek, format, addWeeks, isBefore } from 'date-fns';
+import { startOfWeek, format } from 'date-fns';
+import { getTripActiveDates } from '@/lib/tripEngine';
 
 export type WeekType = 'normal' | 'travel' | 'exception';
 
@@ -21,20 +22,21 @@ interface TripRow {
   name: string;
   start_date: string | null;
   end_date: string | null;
+  notes?: string | null;
 }
 
-/** Build set of week_start keys covered by any trip's [start_date, end_date] window. */
+/** Build set of week_start keys covered by any active (non-excluded) day in a trip's window. */
 function buildTripWeekKeys(trips: TripRow[]): Set<string> {
   const keys = new Set<string>();
   for (const t of trips) {
     if (!t.start_date || !t.end_date) continue;
-    const start = new Date(t.start_date + 'T00:00');
-    const end = new Date(t.end_date + 'T23:59');
-    let cursor = startOfWeek(start, { weekStartsOn: 1 });
-    while (isBefore(cursor, end) || cursor.getTime() === end.getTime() || cursor <= end) {
-      keys.add(format(cursor, 'yyyy-MM-dd'));
-      cursor = addWeeks(cursor, 1);
-      // Safety bail: trips longer than ~2 years
+    const activeDates = getTripActiveDates({
+      start_date: t.start_date,
+      end_date: t.end_date,
+      notes: t.notes ?? null,
+    });
+    for (const d of activeDates) {
+      keys.add(format(startOfWeek(d, { weekStartsOn: 1 }), 'yyyy-MM-dd'));
       if (keys.size > 110) break;
     }
   }
@@ -54,7 +56,7 @@ export function useWeekTypesState() {
     }
     const [wtRes, tripRes] = await Promise.all([
       supabase.from('finance_week_types' as any).select('*').eq('user_id', user.id).order('week_start', { ascending: false }),
-      supabase.from('finance_trips' as any).select('id, name, start_date, end_date').eq('user_id', user.id),
+      supabase.from('finance_trips' as any).select('id, name, start_date, end_date, notes').eq('user_id', user.id),
     ]);
     if (wtRes.error) console.error('Week types fetch error', wtRes.error);
     else setWeekTypes((wtRes.data || []) as any);

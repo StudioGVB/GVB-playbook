@@ -6,7 +6,7 @@ import { format, differenceInCalendarDays, startOfDay, addDays, isSameDay, getDa
 import type { FinanceTransaction } from '@/hooks/useFinanceData';
 import type { FinanceTrip } from '@/hooks/useFinanceTrips';
 import { formatCurrency, parseUkDate } from '@/lib/financeUtils';
-import { getTripTransactions, parseLocalDateOnly, tripTxNetBase } from '@/lib/tripEngine';
+import { getTripActiveDates, getTripExcludedDateSet, getTripTransactions, parseLocalDateOnly, tripTxNetBase } from '@/lib/tripEngine';
 
 interface TripDailyBreakdownProps {
   tripId: string;
@@ -36,6 +36,7 @@ interface DayCell {
   isFuture: boolean;
   isToday: boolean;
   inTrip: boolean;
+  isExcluded: boolean;
 }
 
 export function TripDailyBreakdown({
@@ -65,8 +66,6 @@ export function TripDailyBreakdown({
     const end = parseLocalDateOnly(endDate);
     if (!start || !end) return null;
     const today = startOfDay(new Date());
-    const totalDays = Math.max(1, differenceInCalendarDays(end, start) + 1);
-    const dailyEven = poolTotal / totalDays;
 
     const syntheticTrip: FinanceTrip = trip || {
       id: tripId,
@@ -81,6 +80,13 @@ export function TripDailyBreakdown({
       updated_at: '',
     };
 
+    const excludedSet = getTripExcludedDateSet(syntheticTrip);
+    const activeDates = getTripActiveDates(syntheticTrip);
+    const spanDays = Math.max(1, differenceInCalendarDays(end, start) + 1);
+    const totalDays = Math.max(1, activeDates.length || spanDays);
+    const excludedDaysCount = Math.max(0, spanDays - activeDates.length);
+    const dailyEven = poolTotal / totalDays;
+
     const tripTxs = getTripTransactions(syntheticTrip, transactions, allTrips || [syntheticTrip]);
 
     // Build calendar grid: pad start to Monday, end to Sunday
@@ -92,10 +98,13 @@ export function TripDailyBreakdown({
 
     const cells: DayCell[] = [];
     let totalSpent = 0;
+    let activeDayCounter = 0;
     for (let i = 0; i < totalGridDays; i++) {
       const d = addDays(gridStart, i);
       const inTrip = d >= start && d <= end;
-      const dayNum = inTrip ? differenceInCalendarDays(d, start) + 1 : 0;
+      const isExcluded = inTrip && excludedSet.has(format(d, 'yyyy-MM-dd'));
+      if (inTrip && !isExcluded) activeDayCounter += 1;
+      const dayNum = inTrip && !isExcluded ? activeDayCounter : 0;
       const dayTxs = inTrip
         ? tripTxs.filter(tx => isSameDay(startOfDay(parseUkDate(tx.posted_at)), d))
         : [];
@@ -109,6 +118,7 @@ export function TripDailyBreakdown({
         isFuture: d > today,
         isToday: isSameDay(d, today),
         inTrip,
+        isExcluded,
       });
     }
 
@@ -117,7 +127,7 @@ export function TripDailyBreakdown({
     for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7));
 
     const maxDaySpend = Math.max(dailyEven, ...cells.map(c => c.spent));
-    return { weeks, dailyEven, maxDaySpend, totalSpent, totalDays };
+    return { weeks, dailyEven, maxDaySpend, totalSpent, totalDays, excludedDaysCount };
   }, [tripId, trip, startDate, endDate, goalId, poolTotal, transactions, allTrips]);
 
   if (!data) return null;
@@ -154,6 +164,22 @@ export function TripDailyBreakdown({
                 if (!c.inTrip) {
                   return <div key={ci} className="aspect-square rounded-md bg-muted/20" />;
                 }
+                if (c.isExcluded && c.spent === 0) {
+                  return (
+                    <div
+                      key={ci}
+                      title={`${format(c.date, 'EEE d MMM')} — Excluded (Home day)`}
+                      className="aspect-square rounded-md border border-dashed border-muted-foreground/30 bg-muted/30 flex flex-col p-1 sm:p-1.5 text-left opacity-70"
+                    >
+                      <span className="text-[10px] sm:text-[11px] font-semibold leading-none text-muted-foreground line-through">
+                        {format(c.date, 'd')}
+                      </span>
+                      <span className="mt-auto text-[8px] sm:text-[9px] font-semibold uppercase tracking-wider text-muted-foreground/80 leading-tight">
+                        Home
+                      </span>
+                    </div>
+                  );
+                }
                 const overBudget = c.spent > data.dailyEven && data.dailyEven > 0;
                 const heightPct = data.maxDaySpend > 0 ? (c.spent / data.maxDaySpend) * 100 : 0;
                 const isSelected = Boolean(selectedDate && isSameDay(selectedDate, c.date));
@@ -167,6 +193,8 @@ export function TripDailyBreakdown({
                     } ${
                       isSelected
                         ? 'border-sky-600 ring-2 ring-sky-500/30 bg-sky-50/50 dark:bg-sky-950/30'
+                        : c.isExcluded
+                        ? 'border-dashed border-muted-foreground/40 bg-muted/25'
                         : c.isToday
                         ? 'border-sky-500 border-2'
                         : c.isFuture
@@ -220,9 +248,15 @@ export function TripDailyBreakdown({
         </div>
 
         {/* Footer summary */}
-        <div className="flex items-center justify-between mt-4 pt-3 border-t text-[11px]">
+        <div className="flex items-center justify-between mt-4 pt-3 border-t text-[11px] flex-wrap gap-1">
           <span className="text-muted-foreground">On-trip total</span>
-          <span className="font-bold tabular-nums">{fmt(data.totalSpent)} <span className="text-muted-foreground font-normal">over {data.totalDays} days</span></span>
+          <span className="font-bold tabular-nums">
+            {fmt(data.totalSpent)}{' '}
+            <span className="text-muted-foreground font-normal">
+              over {data.totalDays} {data.totalDays === 1 ? 'day' : 'days'}
+              {data.excludedDaysCount > 0 ? ` (${data.excludedDaysCount} home excluded)` : ''}
+            </span>
+          </span>
         </div>
       </CardContent>
     </Card>

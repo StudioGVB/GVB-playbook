@@ -35,12 +35,12 @@ export function useFinanceTripsState() {
   const [trips, setTrips] = useState<FinanceTrip[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const fetch = useCallback(async () => {
+  const fetch = useCallback(async (silent = false) => {
     if (!user) {
       setLoading(false);
       return;
     }
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const { data, error } = await supabase
         .from('finance_trips' as any)
@@ -52,7 +52,7 @@ export function useFinanceTripsState() {
     } catch (err) {
       console.error('Trips fetch error', err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [user]);
 
@@ -71,18 +71,24 @@ export function useFinanceTripsState() {
       .single();
     if (error) { toast.error('Failed to create trip'); return null; }
     toast.success('Trip created');
-    await fetch();
+    await fetch(true);
     return data as any;
   };
 
   const updateTrip = async (id: string, updates: Partial<Omit<FinanceTrip, 'id' | 'user_id' | 'created_at' | 'updated_at'>>, silent = false) => {
+    // Optimistically update local state so popovers & inline controls stay responsive without remounting
+    setTrips(prev => prev.map(t => (t.id === id ? { ...t, ...updates } : t)));
     const { error } = await supabase
       .from('finance_trips' as any)
       .update(updates as any)
       .eq('id', id);
-    if (error) { toast.error('Failed to update trip'); return; }
+    if (error) {
+      toast.error('Failed to update trip');
+      await fetch(true);
+      return;
+    }
     if (!silent) toast.success('Trip saved');
-    await fetch();
+    await fetch(true);
   };
 
   const deleteTrip = async (id: string): Promise<boolean> => {
@@ -100,11 +106,11 @@ export function useFinanceTripsState() {
       .eq('id', id);
     if (error) { toast.error('Failed to delete trip'); return false; }
     toast.success('Trip deleted');
-    await fetch();
+    await fetch(true);
     return true;
   };
 
-  return { trips, loading, createTrip, updateTrip, deleteTrip, refetch: fetch, DEFAULT_CHECKLIST };
+  return { trips, loading, createTrip, updateTrip, deleteTrip, refetch: () => fetch(true), DEFAULT_CHECKLIST };
 }
 
 export function useFinanceTrips() {
