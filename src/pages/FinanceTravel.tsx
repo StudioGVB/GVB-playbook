@@ -1,5 +1,5 @@
 import { useMemo, useState, useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -8,9 +8,44 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
-import { Plane, Calendar as CalendarIcon, Wallet, TrendingDown, Check, Trash2, Plus, Pencil, Receipt, History as HistoryIcon, Eye, Sparkles, Clock, Home as HomeIcon, X, Flame, Gauge, AlertTriangle } from 'lucide-react';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
+import {
+  Plane,
+  Calendar as CalendarIcon,
+  Wallet,
+  TrendingDown,
+  Check,
+  Trash2,
+  Plus,
+  Pencil,
+  Receipt,
+  History as HistoryIcon,
+  Eye,
+  Sparkles,
+  Clock,
+  Home as HomeIcon,
+  X,
+  Flame,
+  Gauge,
+  AlertTriangle,
+  SlidersHorizontal,
+  ArrowLeft,
+  ArrowRight,
+  Snowflake,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+} from 'lucide-react';
 import { format, differenceInCalendarDays, addDays, startOfWeek } from 'date-fns';
 import { useFinanceData } from '@/hooks/useFinanceData';
 import { useFinanceAssumptions } from '@/hooks/useFinanceAssumptions';
@@ -20,7 +55,14 @@ import { useWeekTypes } from '@/hooks/useWeekTypes';
 import { useFinanceTrips, type FinanceTrip, type TripChecklistItem } from '@/hooks/useFinanceTrips';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { computePolicySnapshot, computeWeekVariableSpend } from '@/lib/policyEngine';
-import { buildTripNotesWithSchedule, computeTripPoolStats, computeTripPacingAdvice, getTripStatus, parseLocalDateOnly, parseTripScheduleMeta } from '@/lib/tripEngine';
+import {
+  buildTripNotesWithSchedule,
+  computeTripPoolStats,
+  computeTripPacingAdvice,
+  getTripStatus,
+  parseLocalDateOnly,
+  parseTripScheduleMeta,
+} from '@/lib/tripEngine';
 import { isGoalArchived } from '@/lib/goalArchive';
 import { formatCurrency } from '@/lib/financeUtils';
 import { cn } from '@/lib/utils';
@@ -41,8 +83,21 @@ const DEFAULT_CHECKLIST: TripChecklistItem[] = [
   { label: 'Schedule fixed bill payments', done: false },
 ];
 
+function formatCompactDateSpan(start: Date | null, end: Date | null): string {
+  if (!start) return 'Dates TBC';
+  if (!end || start.getTime() === end.getTime()) return format(start, 'd MMM yyyy');
+  if (start.getFullYear() === end.getFullYear() && start.getMonth() === end.getMonth()) {
+    return `${format(start, 'd')} – ${format(end, 'd MMM yyyy')}`;
+  }
+  if (start.getFullYear() === end.getFullYear()) {
+    return `${format(start, 'd MMM')} – ${format(end, 'd MMM yyyy')}`;
+  }
+  return `${format(start, 'd MMM yyyy')} – ${format(end, 'd MMM yyyy')}`;
+}
+
 export default function FinanceTravel() {
   const finance = useFinanceData();
+  const navigate = useNavigate();
   const isMobile = useIsMobile();
   const [searchParams] = useSearchParams();
   const requestedTripId = searchParams.get('trip');
@@ -60,7 +115,8 @@ export default function FinanceTravel() {
   const audToGbp = fxRates['AUD_GBP'] || 0.52;
   const gbpToAud = fxRates['GBP_AUD'] || 1.92;
   const fmt = (n: number) => formatCurrency(n, baseCurrency);
-  const fmtGbp = (n: number) => isBaseGbp ? formatCurrency(n * gbpToAud, 'AUD') : formatCurrency(n * audToGbp, 'GBP');
+  const fmtSecondary = (n: number) =>
+    isBaseGbp ? formatCurrency(n * gbpToAud, 'AUD') : formatCurrency(n * audToGbp, 'GBP');
   const secondaryLabel = isBaseGbp ? 'AUD' : 'GBP';
   const fxMultiplier = isBaseGbp ? gbpToAud : audToGbp;
 
@@ -68,11 +124,31 @@ export default function FinanceTravel() {
   const snapshot = useMemo(() => {
     if (!assumptions) return null;
     return computePolicySnapshot(
-      assumptions, finance.accounts, finance.transactions,
-      finance.categories, finance.goals, finance.convertToBase,
-      fixedExpensesMonthly, totalBoostThisWeek, wtMap, trips, fixedExpensesMonthlyAll,
+      assumptions,
+      finance.accounts,
+      finance.transactions,
+      finance.categories,
+      finance.goals,
+      finance.convertToBase,
+      fixedExpensesMonthly,
+      totalBoostThisWeek,
+      wtMap,
+      trips,
+      fixedExpensesMonthlyAll,
     );
-  }, [assumptions, finance.accounts, finance.transactions, finance.categories, finance.goals, finance.convertToBase, fixedExpensesMonthly, fixedExpensesMonthlyAll, totalBoostThisWeek, wtMap, trips]);
+  }, [
+    assumptions,
+    finance.accounts,
+    finance.transactions,
+    finance.categories,
+    finance.goals,
+    finance.convertToBase,
+    fixedExpensesMonthly,
+    fixedExpensesMonthlyAll,
+    totalBoostThisWeek,
+    wtMap,
+    trips,
+  ]);
 
   // Partition trips using safe local calendar dates
   const pastTrips = useMemo(
@@ -83,11 +159,19 @@ export default function FinanceTravel() {
     [trips],
   );
   const currentTrips = useMemo(
-    () => trips.filter(t => getTripStatus(t) !== 'past'),
+    () =>
+      trips
+        .filter(t => getTripStatus(t) !== 'past')
+        .sort((a, b) => {
+          const sa = getTripStatus(a) === 'active' ? 0 : 1;
+          const sb = getTripStatus(b) === 'active' ? 0 : 1;
+          if (sa !== sb) return sa - sb;
+          return (a.start_date || '9999').localeCompare(b.start_date || '9999');
+        }),
     [trips],
   );
 
-  // Precompute quick summaries for past trips (so unsettled past trips are surfaced immediately!)
+  // Precompute summaries for past trips (to surface unsettled past trips immediately)
   const pastTripSummaries = useMemo(() => {
     const map = new Map<string, ReturnType<typeof computeTripPoolStats>>();
     for (const t of pastTrips) {
@@ -140,7 +224,14 @@ export default function FinanceTravel() {
         .filter(t => getTripStatus(t) === 'upcoming')
         .sort((a, b) => (a.start_date || '').localeCompare(b.start_date || ''))[0];
       const unsettledPast = pastTrips.find(t => pastTripSummaries.get(t.id)?.needsSettlement);
-      setActiveTabId(active?.id || upcoming?.id || currentTrips[0]?.id || unsettledPast?.id || pastTrips[0]?.id || null);
+      setActiveTabId(
+        active?.id ||
+          upcoming?.id ||
+          currentTrips[0]?.id ||
+          unsettledPast?.id ||
+          pastTrips[0]?.id ||
+          null,
+      );
     }
   }, [trips, currentTrips, pastTrips, pastTripSummaries, activeTabId, requestedTripId]);
 
@@ -151,114 +242,202 @@ export default function FinanceTravel() {
 
   if (finance.loading || assumptionsLoading || tripsLoading || !snapshot || !assumptions) {
     return (
-      <div className="space-y-4">
-        <h1 className="text-2xl font-bold">Travel</h1>
-        <div className="text-muted-foreground animate-pulse">Loading...</div>
+      <div className="space-y-4 max-w-5xl mx-auto">
+        <div className="h-8 w-44 rounded-lg bg-muted animate-pulse" />
+        <div className="h-48 rounded-3xl bg-muted animate-pulse" />
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {[1, 2, 3, 4].map(i => (
+            <div key={i} className="h-24 rounded-2xl bg-muted animate-pulse" />
+          ))}
+        </div>
       </div>
     );
   }
 
-  const selectedTrip = trips.find(t => t.id === activeTabId) || currentTrips[0] || pastTrips[0] || null;
+  const selectedTrip =
+    trips.find(t => t.id === activeTabId) || currentTrips[0] || pastTrips[0] || null;
   const isViewingPastTrip = selectedTrip ? getTripStatus(selectedTrip) === 'past' : false;
 
   return (
-    <div className="space-y-5">
-      {/* Header */}
+    <div className="space-y-5 max-w-5xl mx-auto pb-10">
+      {/* ═══ HEADER ═══ */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-sky-500/10 flex items-center justify-center shrink-0">
-            <Plane className="w-5 h-5 text-sky-500" />
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-2xl bg-[#FF2EB8]/10 border border-[#FF2EB8]/20 flex items-center justify-center shrink-0">
+            <Plane className="w-5 h-5 text-[#FF2EB8]" />
           </div>
-          <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-foreground">Travel & Holidays</h1>
-            <p className="text-muted-foreground text-xs sm:text-sm">
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-2xl font-black tracking-tight text-foreground">
+              Trips
+            </h1>
+            <p className="text-muted-foreground text-xs sm:text-sm truncate">
               {currentTrips.length === 0 ? 'No upcoming trips' : `${currentTrips.length} active/upcoming`}
               {pastTrips.length > 0 && ` · ${pastTrips.length} past`}
-              {snapshot.activeTrip && ` · 🏖 ${snapshot.activeTrip.name} in progress`}
+              {snapshot.activeTrip && ` · Currently away on ${snapshot.activeTrip.name}`}
             </p>
           </div>
         </div>
-        <Button onClick={handleNewTrip} size="sm" className="gap-1.5">
-          <Plus className="w-3.5 h-3.5" /> New trip
-        </Button>
+        <div className="flex items-center gap-2 shrink-0">
+          <Button asChild variant="outline" size="sm" className="rounded-xl h-9 text-xs font-semibold gap-1.5">
+            <Link to="/travel">
+              <ArrowLeft className="w-3.5 h-3.5" /> Overview
+            </Link>
+          </Button>
+          <Button
+            onClick={handleNewTrip}
+            size="sm"
+            className="rounded-xl h-9 text-xs font-bold gap-1.5 bg-[#FF2EB8] hover:bg-[#e622a3] text-white shadow-xs"
+          >
+            <Plus className="w-3.5 h-3.5" /> New trip
+          </Button>
+        </div>
       </div>
 
-      {/* Unsettled Past Trip Alert Banner */}
+      {/* ═══ UNSETTLED PAST TRIP ALERT ═══ */}
       {hasUnsettledPastTrip && !isViewingPastTrip && (
-        <Card className="border-2 border-amber-300 bg-amber-50/70 dark:bg-amber-950/20">
-          <CardContent className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
-              <p className="text-xs sm:text-sm text-amber-950 dark:text-amber-100">
-                You have a past holiday with <strong>unsettled card spend</strong> ready to deduct from its travel pool.
-              </p>
+        <div className="rounded-2xl border border-amber-300/90 bg-amber-50/80 dark:bg-amber-950/20 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-7 h-7 rounded-xl bg-amber-500/15 flex items-center justify-center shrink-0">
+              <Sparkles className="w-3.5 h-3.5 text-amber-600" />
             </div>
-            <Button
-              size="sm"
-              variant="outline"
-              className="border-amber-400 text-amber-900 hover:bg-amber-100 text-xs font-bold shrink-0"
-              onClick={() => {
-                const target = pastTrips.find(t => pastTripSummaries.get(t.id)?.needsSettlement);
-                if (target) setActiveTabId(target.id);
-              }}
-            >
-              Review & Settle →
-            </Button>
-          </CardContent>
-        </Card>
+            <p className="text-xs sm:text-sm text-amber-950 dark:text-amber-100">
+              You have a past holiday with <strong>unsettled card spend</strong> ready to deduct from its travel pool.
+            </p>
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            className="rounded-xl border-amber-400 bg-white text-amber-900 hover:bg-amber-100 text-xs font-bold h-8 px-3 shrink-0"
+            onClick={() => {
+              const target = pastTrips.find(t => pastTripSummaries.get(t.id)?.needsSettlement);
+              if (target) setActiveTabId(target.id);
+            }}
+          >
+            Review &amp; Settle →
+          </Button>
+        </div>
       )}
 
       {trips.length === 0 ? (
-        <Card>
-          <CardContent className="p-8 sm:p-10 text-center space-y-3">
-            <div className="w-14 h-14 rounded-2xl bg-sky-500/10 flex items-center justify-center mx-auto">
-              <Plane className="w-7 h-7 text-sky-500" />
-            </div>
-            <h3 className="text-lg font-bold">No trips yet</h3>
-            <p className="text-sm text-muted-foreground max-w-md mx-auto">
-              Create a trip to set dates, link a money pool as your travel budget, and switch into Holiday Mode automatically when you depart.
-            </p>
-            <Button onClick={handleNewTrip} className="gap-1.5">
-              <Plus className="w-4 h-4" /> Create your first trip
-            </Button>
-          </CardContent>
-        </Card>
+        <div className="relative overflow-hidden rounded-3xl p-8 sm:p-10 bg-gradient-to-br from-slate-900 via-sky-950 to-indigo-950 text-white text-center space-y-3 shadow-md">
+          <div className="w-12 h-12 rounded-2xl bg-white/10 flex items-center justify-center mx-auto">
+            <Plane className="w-6 h-6 text-sky-300" />
+          </div>
+          <h3 className="text-xl font-black tracking-tight">No trips yet</h3>
+          <p className="text-xs sm:text-sm text-white/75 max-w-md mx-auto">
+            Create a trip to set dates, link a money pool as your travel budget, and switch into Holiday Mode automatically when you depart.
+          </p>
+          <Button
+            onClick={handleNewTrip}
+            className="rounded-xl bg-white text-slate-900 hover:bg-slate-100 font-bold gap-1.5"
+          >
+            <Plus className="w-4 h-4" /> Create your first trip
+          </Button>
+        </div>
       ) : (
-        <Tabs value={selectedTrip?.id || ''} onValueChange={setActiveTabId} className="space-y-4">
-          {/* Active & Upcoming Trips Tab Strip */}
-          {currentTrips.length > 0 && (
-            <div className="overflow-x-auto touch-scroll max-w-full">
-              <TabsList className="inline-flex min-w-max gap-1 h-auto p-1 justify-start">
-                {currentTrips.map(t => {
-                  const status = getTripStatus(t);
-                  return (
-                    <TabsTrigger key={t.id} value={t.id} className="gap-1.5 whitespace-nowrap">
-                      <Plane className="w-3 h-3" />
-                      {t.name}
-                      {status === 'active' && <span className="w-1.5 h-1.5 rounded-full bg-sky-500 animate-pulse" />}
-                      {status === 'upcoming' && <span className="text-[10px] text-muted-foreground">soon</span>}
-                    </TabsTrigger>
-                  );
-                })}
-                {isViewingPastTrip && selectedTrip && (
-                  <TabsTrigger value={selectedTrip.id} className="gap-1.5 whitespace-nowrap bg-slate-200/70">
-                    <HistoryIcon className="w-3 h-3" />
-                    {selectedTrip.name} (Past)
-                  </TabsTrigger>
-                )}
-              </TabsList>
+        <div className="space-y-4">
+          {/* ═══ SLEEK TRIP SWITCHER PILLS ═══ */}
+          {(currentTrips.length > 0 || isViewingPastTrip) && (
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 touch-scroll">
+              {currentTrips.map(t => {
+                const status = getTripStatus(t);
+                const isSelected = selectedTrip?.id === t.id;
+                const s = parseLocalDateOnly(t.start_date);
+                const daysUntil =
+                  status === 'upcoming' && s
+                    ? Math.max(0, differenceInCalendarDays(s, new Date(new Date().setHours(0, 0, 0, 0))))
+                    : null;
+
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setActiveTabId(t.id)}
+                    className={cn(
+                      'inline-flex items-center gap-2 rounded-2xl px-3.5 py-2 text-xs font-bold whitespace-nowrap transition-all cursor-pointer border shrink-0',
+                      isSelected
+                        ? status === 'active'
+                          ? 'bg-sky-600 text-white border-sky-600 shadow-xs'
+                          : 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                        : 'bg-white dark:bg-card text-slate-700 dark:text-foreground border-slate-200/90 hover:border-slate-300 hover:bg-slate-50',
+                    )}
+                  >
+                    {status === 'active' ? (
+                      <span className="w-2 h-2 rounded-full bg-emerald-300 animate-pulse shrink-0" />
+                    ) : (
+                      <Plane
+                        className={cn(
+                          'w-3.5 h-3.5 shrink-0',
+                          isSelected ? 'text-[#FF2EB8]' : 'text-slate-400',
+                        )}
+                      />
+                    )}
+                    <span>{t.name}</span>
+                    {status === 'active' && (
+                      <span
+                        className={cn(
+                          'rounded-full px-1.5 py-0 text-[10px] font-bold',
+                          isSelected ? 'bg-white/20 text-white' : 'bg-sky-100 text-sky-700',
+                        )}
+                      >
+                        Live
+                      </span>
+                    )}
+                    {status === 'upcoming' && daysUntil !== null && (
+                      <span
+                        className={cn(
+                          'rounded-full px-1.5 py-0 text-[10px] font-bold tabular-nums',
+                          isSelected
+                            ? 'bg-white/15 text-sky-200'
+                            : daysUntil <= 10
+                              ? 'bg-[#FF2EB8]/10 text-[#FF2EB8]'
+                              : 'bg-slate-100 text-slate-500',
+                        )}
+                      >
+                        {daysUntil === 0 ? 'Today' : `${daysUntil}d`}
+                      </span>
+                    )}
+                    {status === 'undated' && (
+                      <span
+                        className={cn(
+                          'rounded-full px-1.5 py-0 text-[10px] font-semibold',
+                          isSelected ? 'bg-white/15 text-white/80' : 'bg-slate-100 text-slate-400',
+                        )}
+                      >
+                        TBC
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+
+              {isViewingPastTrip && selectedTrip && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTabId(selectedTrip.id)}
+                  className="inline-flex items-center gap-2 rounded-2xl px-3.5 py-2 text-xs font-bold whitespace-nowrap bg-emerald-700 text-white border border-emerald-700 shadow-xs shrink-0 cursor-pointer"
+                >
+                  <HistoryIcon className="w-3.5 h-3.5 text-emerald-200" />
+                  <span>{selectedTrip.name}</span>
+                  <span className="rounded-full bg-white/15 px-1.5 py-0 text-[10px]">Past</span>
+                </button>
+              )}
             </div>
           )}
 
-          {/* Render the selected trip panel (works for active, upcoming, undated, AND past trips!) */}
+          {/* ═══ SELECTED TRIP PANEL ═══ */}
           {selectedTrip && (
-            <TabsContent value={selectedTrip.id} className="space-y-5 mt-0">
+            <div className="space-y-4">
               <TripPanel
                 trip={selectedTrip}
                 allTrips={trips}
                 isMobile={isMobile}
                 onUpdate={(updates, silent) => updateTrip(selectedTrip.id, updates, silent)}
-                onDelete={() => { deleteTrip(selectedTrip.id); setActiveTabId(null); }}
+                onDelete={() => {
+                  deleteTrip(selectedTrip.id);
+                  setActiveTabId(null);
+                }}
+                onOpenHolidayHub={() => navigate('/')}
                 goals={finance.goals}
                 fixedExpensesMonthly={fixedExpensesMonthly}
                 snapshot={snapshot}
@@ -266,49 +445,68 @@ export default function FinanceTravel() {
                 categories={finance.categories}
                 convertToBase={finance.convertToBase}
                 fmt={fmt}
-                fmtGbp={fmtGbp}
-                audToGbp={fxMultiplier}
+                fmtSecondary={fmtSecondary}
+                fxMultiplier={fxMultiplier}
                 baseCurrency={baseCurrency}
                 secondaryLabel={secondaryLabel}
               />
-            </TabsContent>
+            </div>
           )}
-        </Tabs>
+        </div>
       )}
 
-      {/* Past Trips Directory — FULLY CLICKABLE & VIEWABLE! */}
+      {/* ═══ PAST TRIPS PASSPORT DIRECTORY ═══ */}
       {pastTrips.length > 0 && (
-        <Card>
+        <Card className="rounded-2xl border-slate-200/90 shadow-2xs overflow-hidden">
           <button
+            type="button"
             onClick={() => setShowPast(v => !v)}
-            className="w-full flex items-center justify-between p-4 text-left hover:bg-muted/40 transition-colors rounded-lg cursor-pointer"
+            className="w-full flex items-center justify-between p-4 sm:px-5 text-left hover:bg-slate-50/70 transition-colors cursor-pointer"
           >
-            <div className="flex items-center gap-2">
-              <HistoryIcon className="w-4 h-4 text-muted-foreground" />
-              <span className="text-sm font-semibold">Past trips ({pastTrips.length})</span>
+            <div className="flex items-center gap-2.5">
+              <div className="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center">
+                <HistoryIcon className="w-3.5 h-3.5 text-slate-600" />
+              </div>
+              <span className="text-sm font-black tracking-tight text-slate-900 dark:text-foreground">
+                Past Trips ({pastTrips.length})
+              </span>
               {hasUnsettledPastTrip && (
-                <Badge className="bg-amber-100 text-amber-800 border-amber-300 text-[10px]">
+                <Badge className="bg-amber-100 text-amber-800 border-amber-300 text-[10px] hover:bg-amber-100">
                   Needs settle
                 </Badge>
               )}
             </div>
-            <span className="text-xs text-muted-foreground">{showPast ? 'Hide' : 'Show'}</span>
+            <span className="text-xs font-semibold text-slate-500 inline-flex items-center gap-1">
+              {showPast ? (
+                <>
+                  Hide <ChevronUp className="w-3.5 h-3.5" />
+                </>
+              ) : (
+                <>
+                  Show <ChevronDown className="w-3.5 h-3.5" />
+                </>
+              )}
+            </span>
           </button>
+
           {showPast && (
-            <CardContent className="pt-0 space-y-2">
+            <CardContent className="pt-0 px-4 sm:px-5 pb-4 space-y-2">
               {pastTrips.map(t => {
                 const s = parseLocalDateOnly(t.start_date);
                 const e = parseLocalDateOnly(t.end_date);
                 const summary = pastTripSummaries.get(t.id);
                 const isSelected = selectedTrip?.id === t.id;
+                const linkedG = t.goal_id ? finance.goals.find(g => g.id === t.goal_id) : null;
+                const archived = Boolean(linkedG && isGoalArchived(linkedG));
+
                 return (
                   <div
                     key={t.id}
                     className={cn(
                       'flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-xl border transition-all',
                       isSelected
-                        ? 'border-sky-400 bg-sky-50/60 dark:bg-sky-950/30'
-                        : 'border-border/60 hover:bg-muted/30',
+                        ? 'border-emerald-400 bg-emerald-50/50 dark:bg-emerald-950/20'
+                        : 'border-slate-200/80 hover:border-sky-300 hover:bg-slate-50/70',
                     )}
                   >
                     <button
@@ -320,21 +518,30 @@ export default function FinanceTravel() {
                       className="min-w-0 flex-1 text-left cursor-pointer"
                     >
                       <div className="flex items-center gap-2 flex-wrap">
-                        <p className="text-sm font-bold truncate">{t.name}</p>
+                        <p className="text-sm font-bold text-slate-900 dark:text-foreground truncate">
+                          {t.name}
+                        </p>
                         {isSelected && (
-                          <Badge variant="secondary" className="text-[10px] bg-sky-100 text-sky-700">
+                          <span className="rounded-full bg-emerald-100 text-emerald-700 px-2 py-0 text-[10px] font-bold">
                             Viewing
-                          </Badge>
+                          </span>
                         )}
-                        {summary?.needsSettlement && (
-                          <Badge className="text-[10px] bg-amber-100 text-amber-800 border border-amber-300">
+                        {summary?.needsSettlement ? (
+                          <span className="rounded-full bg-amber-100 text-amber-800 px-2 py-0 text-[10px] font-bold tabular-nums">
                             {fmt(summary.unsettledSpent)} unsettled
-                          </Badge>
+                          </span>
+                        ) : archived ? (
+                          <span className="rounded-full bg-slate-100 text-slate-500 px-2 py-0 text-[10px] font-semibold">
+                            Archived
+                          </span>
+                        ) : (
+                          <span className="rounded-full bg-emerald-50 text-emerald-700 px-2 py-0 text-[10px] font-bold">
+                            Settled ✓
+                          </span>
                         )}
                       </div>
-                      <p className="text-[11px] text-muted-foreground mt-0.5">
-                        {s && format(s, 'd MMM yyyy')}
-                        {e && ` – ${format(e, 'd MMM yyyy')}`}
+                      <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                        {formatCompactDateSpan(s, e)}
                         {summary && ` · ${fmt(summary.totalSpent)} spent`}
                         {summary && summary.hasLinkedPool && ` (${fmt(summary.totalFundedBudget)} pool)`}
                       </p>
@@ -344,7 +551,7 @@ export default function FinanceTravel() {
                       <Button
                         variant={isSelected ? 'secondary' : 'outline'}
                         size="sm"
-                        className="text-xs gap-1 h-8"
+                        className="rounded-xl text-xs font-semibold gap-1 h-8"
                         onClick={() => {
                           setActiveTabId(t.id);
                           window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -356,7 +563,7 @@ export default function FinanceTravel() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="text-xs text-destructive hover:text-destructive h-8"
+                        className="rounded-xl text-xs text-slate-400 hover:text-destructive h-8"
                         onClick={() => {
                           if (confirm(`Delete trip "${t.name}"? This cannot be undone.`)) {
                             deleteTrip(t.id);
@@ -386,6 +593,7 @@ interface TripPanelProps {
   isMobile: boolean;
   onUpdate: (updates: Partial<FinanceTrip>, silent?: boolean) => Promise<void>;
   onDelete: () => void;
+  onOpenHolidayHub: () => void;
   goals: ReturnType<typeof useFinanceData>['goals'];
   fixedExpensesMonthly: number;
   snapshot: NonNullable<ReturnType<typeof computePolicySnapshot>>;
@@ -393,8 +601,8 @@ interface TripPanelProps {
   categories: ReturnType<typeof useFinanceData>['categories'];
   convertToBase: (amount: number, currency: string) => number;
   fmt: (n: number) => string;
-  fmtGbp: (n: number) => string;
-  audToGbp: number;
+  fmtSecondary: (n: number) => string;
+  fxMultiplier: number;
   baseCurrency?: string;
   secondaryLabel?: string;
 }
@@ -405,6 +613,7 @@ function TripPanel({
   isMobile,
   onUpdate,
   onDelete,
+  onOpenHolidayHub,
   goals,
   fixedExpensesMonthly,
   snapshot,
@@ -412,8 +621,8 @@ function TripPanel({
   categories,
   convertToBase,
   fmt,
-  fmtGbp,
-  audToGbp,
+  fmtSecondary,
+  fxMultiplier,
   baseCurrency = 'GBP',
   secondaryLabel = 'AUD',
 }: TripPanelProps) {
@@ -421,11 +630,18 @@ function TripPanel({
   const [editingName, setEditingName] = useState(false);
   const [newChecklistItem, setNewChecklistItem] = useState('');
   const [selectedDayFilter, setSelectedDayFilter] = useState<Date | null>(null);
+  const needsInitialSetup = !trip.start_date || !trip.end_date || !trip.goal_id;
+  const [settingsOpen, setSettingsOpen] = useState(needsInitialSetup);
 
   useEffect(() => {
     setNameDraft(trip.name);
     setSelectedDayFilter(null);
-  }, [trip.id, trip.name]);
+    setSettingsOpen(!trip.start_date || !trip.end_date || !trip.goal_id);
+  }, [trip.id]);
+
+  useEffect(() => {
+    setNameDraft(trip.name);
+  }, [trip.name]);
 
   const tripStart = parseLocalDateOnly(trip.start_date);
   const tripEnd = parseLocalDateOnly(trip.end_date);
@@ -435,7 +651,6 @@ function TripPanel({
   const spanDates = useMemo(() => {
     if (!tripStart || !tripEnd || tripEnd < tripStart) return [] as Date[];
     const count = differenceInCalendarDays(tripEnd, tripStart) + 1;
-    // Guard against accidentally massive ranges
     const safeCount = Math.min(count, 366);
     const list: Date[] = [];
     for (let i = 0; i < safeCount; i++) list.push(addDays(tripStart, i));
@@ -451,12 +666,19 @@ function TripPanel({
     if (!range?.from) return;
     const nextStart = format(range.from, 'yyyy-MM-dd');
     const nextEnd = range.to ? format(range.to, 'yyyy-MM-dd') : nextStart;
-    const nextNotes = buildTripNotesWithSchedule(trip.notes, {}, { start_date: nextStart, end_date: nextEnd });
-    await onUpdate({
-      start_date: nextStart,
-      end_date: nextEnd,
-      notes: nextNotes,
-    }, true);
+    const nextNotes = buildTripNotesWithSchedule(
+      trip.notes,
+      {},
+      { start_date: nextStart, end_date: nextEnd },
+    );
+    await onUpdate(
+      {
+        start_date: nextStart,
+        end_date: nextEnd,
+        notes: nextNotes,
+      },
+      true,
+    );
     toast.success('Trip dates saved');
   };
 
@@ -510,20 +732,23 @@ function TripPanel({
   };
 
   const handleSaveName = async () => {
-    if (!nameDraft.trim() || nameDraft === trip.name) { setEditingName(false); return; }
+    if (!nameDraft.trim() || nameDraft === trip.name) {
+      setEditingName(false);
+      return;
+    }
     await onUpdate({ name: nameDraft.trim() }, true);
     setEditingName(false);
   };
 
   const handlePoolChange = async (goalId: string) => {
     await onUpdate({ goal_id: goalId === '__none__' ? null : goalId }, true);
-    toast.success('Pool linked to trip');
+    toast.success(goalId === '__none__' ? 'Pool unlinked' : 'Pool linked to trip');
   };
 
   const checklist = (trip.checklist?.length ? trip.checklist : DEFAULT_CHECKLIST) as TripChecklistItem[];
 
   const toggleChecklistItem = async (idx: number) => {
-    const next = checklist.map((it, i) => i === idx ? { ...it, done: !it.done } : it);
+    const next = checklist.map((it, i) => (i === idx ? { ...it, done: !it.done } : it));
     await onUpdate({ checklist: next }, true);
   };
   const addChecklistItem = async () => {
@@ -556,11 +781,21 @@ function TripPanel({
   const isActive = stats.status === 'active';
   const isUpcoming = stats.status === 'upcoming';
   const isPast = stats.status === 'past';
+  const isUndated = stats.status === 'undated';
 
   const poolAmount = stats.totalFundedBudget;
   const poolSpent = stats.totalSpent;
   const poolRemaining = stats.poolRemainingClamped;
   const poolPctUsed = stats.pctUsed;
+  const goalTargetBase = linkedGoal
+    ? convertToBase(linkedGoal.target_amount || 0, linkedGoal.currency || baseCurrency)
+    : 0;
+  const fundedPct =
+    linkedGoal && goalTargetBase > 0
+      ? Math.min(100, Math.round((poolAmount / goalTargetBase) * 100))
+      : linkedGoal && poolAmount > 0
+        ? 100
+        : 0;
 
   const fixedBillsDuringTrip = (fixedExpensesMonthly / 4.33) * tripWeeks;
   const totalTripBudget = poolAmount + fixedBillsDuringTrip;
@@ -571,331 +806,695 @@ function TripPanel({
   const fixedOnlyBurn = snapshot.weeklyFixedCosts;
   const savedByNotEssentialFun = (normalWeeklyBurn - fixedOnlyBurn) * tripWeeks;
   const checklistDone = checklist.filter(i => i.done).length;
+  const checklistPct = Math.round((checklistDone / Math.max(1, checklist.length)) * 100);
+  const isWinter = /winter|snow|ski|alps|iceland|lapland|chamonix|zermatt|xmas|christmas/i.test(trip.name);
+
+  // Weekly backup remaining for active trip pacing advice
+  const activePacingAdvice = useMemo(() => {
+    if (!isActive) return null;
+    const weekSpend = computeWeekVariableSpend(
+      transactions,
+      categories,
+      startOfWeek(new Date(), { weekStartsOn: 1 }),
+      allTrips,
+      goals,
+      convertToBase,
+    );
+    const weeklyBudgetTotal = (snapshot.weeklyEssentialBudget || 0) + (snapshot.weeklyFunBudget || 0);
+    const weeklyBackupRemaining = Math.max(
+      0,
+      Math.round((weeklyBudgetTotal - weekSpend.totalSpent) * 100) / 100,
+    );
+    return computeTripPacingAdvice({ stats, weeklyBackupRemaining, fmt });
+  }, [isActive, transactions, categories, allTrips, goals, convertToBase, snapshot, stats, fmt]);
 
   return (
     <>
-      {/* Trip header */}
-      <Card className="overflow-hidden">
-        {/* Title strip */}
-        <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-border bg-muted/30 flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-2 flex-1 min-w-[200px]">
-            {editingName ? (
-              <>
-                <Input
-                  value={nameDraft}
-                  onChange={(e) => setNameDraft(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') handleSaveName(); if (e.key === 'Escape') { setNameDraft(trip.name); setEditingName(false); } }}
-                  autoFocus
-                  className="h-9 text-base font-bold max-w-[280px]"
-                />
-                <Button size="sm" onClick={handleSaveName}>Save</Button>
-              </>
-            ) : (
-              <>
-                <h2 className="text-lg sm:text-xl font-black tracking-tight">{trip.name}</h2>
-                <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setEditingName(true)}>
-                  <Pencil className="w-3.5 h-3.5" />
-                </Button>
-                {isActive && (
-                  <Badge className="bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30 gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-sky-500 animate-pulse" />
-                    In progress
-                  </Badge>
-                )}
-                {isUpcoming && (
-                  <Badge variant="outline" className="bg-background">
-                    In {stats.daysUntilTrip}d
-                  </Badge>
-                )}
-                {isPast && <Badge variant="secondary">Complete</Badge>}
-              </>
-            )}
-          </div>
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
-              <Button variant="ghost" size="sm" className="gap-1.5 text-muted-foreground hover:text-destructive">
-                <Trash2 className="w-3.5 h-3.5" /> Delete trip
-              </Button>
-            </AlertDialogTrigger>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>Delete "{trip.name}"?</AlertDialogTitle>
-                <AlertDialogDescription>
-                  This will remove the trip and untag any transactions assigned to it. The linked money pool will not be affected.
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>Cancel</AlertDialogCancel>
-                <AlertDialogAction onClick={onDelete}>Delete</AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+      {/* ═══ 1. UNIFIED HERO BANNER (HERO-FIRST!) ═══ */}
+      <div
+        className={cn(
+          'relative overflow-hidden rounded-3xl p-5 sm:p-7 text-white shadow-md',
+          isActive
+            ? stats.todayLeft < -0.005 || stats.overspentAmount > 0.01
+              ? 'bg-gradient-to-br from-amber-500 via-orange-500 to-amber-600'
+              : 'bg-gradient-to-br from-sky-500 via-sky-600 to-blue-700'
+            : isPast
+              ? 'bg-gradient-to-br from-slate-900 via-emerald-950 to-teal-950'
+              : 'bg-gradient-to-br from-slate-900 via-sky-950 to-indigo-950',
+        )}
+      >
+        {/* Subtle watermark */}
+        <div className="pointer-events-none select-none absolute -top-8 -right-8 opacity-[0.1]">
+          {isWinter ? (
+            <Snowflake className="w-48 h-48 sm:w-56 sm:h-56" />
+          ) : (
+            <Plane className="w-48 h-48 sm:w-56 sm:h-56 rotate-12" />
+          )}
         </div>
+        {!isActive && (
+          <div className="pointer-events-none absolute -bottom-20 -left-16 w-64 h-64 rounded-full bg-[#FF2EB8]/20 blur-3xl" />
+        )}
 
-        {/* Two-column meta grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-border">
-          {/* Trip dates, times & excluded home days */}
-          <div className="p-4 sm:p-6 space-y-3">
-            <div className="flex items-center gap-2">
-              <div className="w-7 h-7 rounded-lg bg-sky-500/10 flex items-center justify-center">
-                <CalendarIcon className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+        <div className="relative z-10 space-y-5">
+          {/* Top Row: Title + Badges + Main Hero Figure */}
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+            <div className="space-y-2 min-w-0 flex-1">
+              {/* Status & schedule pills */}
+              <div className="flex items-center gap-2 flex-wrap">
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-widest',
+                    isActive
+                      ? 'bg-white/20 text-white'
+                      : isPast
+                        ? 'bg-emerald-500/80 text-white'
+                        : 'bg-[#FF2EB8]/90 text-white',
+                  )}
+                >
+                  {isActive && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-300 animate-pulse" />
+                  )}
+                  {isActive
+                    ? `Live · Day ${stats.dayIndex} of ${stats.totalDays}`
+                    : isPast
+                      ? 'Completed Holiday'
+                      : isUpcoming
+                        ? stats.daysUntilTrip === 0
+                          ? 'Departing Today'
+                          : `In ${stats.daysUntilTrip} day${stats.daysUntilTrip === 1 ? '' : 's'}`
+                        : 'Dates TBC'}
+                </span>
+
+                {linkedGoal && (
+                  <span className="rounded-full bg-white/15 backdrop-blur-xs px-2.5 py-0.5 text-[10px] font-semibold text-white/95">
+                    {linkedGoal.name}
+                    {isGoalArchived(linkedGoal) ? ' (Archived)' : ''}
+                  </span>
+                )}
+
+                {scheduleMeta.start_time && (
+                  <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-sky-200 inline-flex items-center gap-1">
+                    <Clock className="w-2.5 h-2.5" /> Leave {scheduleMeta.start_time}
+                  </span>
+                )}
+
+                {scheduleMeta.end_time && (
+                  <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-sky-200 inline-flex items-center gap-1">
+                    <Clock className="w-2.5 h-2.5" /> Back {scheduleMeta.end_time}
+                  </span>
+                )}
+
+                {stats.excludedDaysCount > 0 && (
+                  <span className="rounded-full bg-amber-400/20 text-amber-200 px-2 py-0.5 text-[10px] font-semibold">
+                    {stats.excludedDaysCount} home day{stats.excludedDaysCount === 1 ? '' : 's'} excluded
+                  </span>
+                )}
               </div>
-              <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Trip schedule</p>
+
+              {/* Trip name + inline rename */}
+              <div className="flex items-center gap-2 min-w-0">
+                {editingName ? (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Input
+                      value={nameDraft}
+                      onChange={e => setNameDraft(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter') handleSaveName();
+                        if (e.key === 'Escape') {
+                          setNameDraft(trip.name);
+                          setEditingName(false);
+                        }
+                      }}
+                      autoFocus
+                      className="h-9 text-base font-bold max-w-[260px] bg-white text-slate-900 border-0"
+                    />
+                    <Button
+                      size="sm"
+                      onClick={handleSaveName}
+                      className="h-9 rounded-xl bg-white text-slate-900 hover:bg-slate-100 font-bold"
+                    >
+                      Save
+                    </Button>
+                  </div>
+                ) : (
+                  <>
+                    <h2 className="text-2xl sm:text-4xl font-black tracking-tight leading-tight truncate">
+                      {trip.name}
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setEditingName(true)}
+                      title="Rename trip"
+                      className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/80 hover:text-white transition-colors shrink-0 cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {/* Dates & duration line */}
+              <p className="text-xs sm:text-sm text-white/80 flex items-center gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1.5">
+                  <CalendarIcon className="w-3.5 h-3.5 text-sky-300" />
+                  {formatCompactDateSpan(tripStart, tripEnd)}
+                </span>
+                {tripDays > 0 && (
+                  <>
+                    <span className="text-white/40">·</span>
+                    <span className="font-semibold text-white">
+                      {tripDays} {stats.excludedDaysCount > 0 ? 'away ' : ''}day{tripDays === 1 ? '' : 's'}
+                    </span>
+                    <span className="text-white/40">·</span>
+                    <span className="text-white/75">{tripWeeks.toFixed(1)} wks</span>
+                  </>
+                )}
+              </p>
             </div>
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button variant="outline" className={cn('justify-start text-left font-semibold w-full h-11 text-xs sm:text-sm', !tripRange && 'text-muted-foreground font-normal')}>
-                  <CalendarIcon className="mr-2 h-4 w-4 text-muted-foreground shrink-0" />
-                  {tripRange?.from ? (
-                    tripRange.to ? (
-                      <span className="tabular-nums truncate">{format(tripRange.from, 'LLL d, y')} → {format(tripRange.to, 'LLL d, y')}</span>
+
+            {/* Right Main Figure */}
+            <div className="sm:text-right shrink-0 flex sm:flex-col items-baseline sm:items-end justify-between sm:justify-start gap-1.5 pt-3 sm:pt-0 border-t sm:border-t-0 border-white/15">
+              {isPast ? (
+                <>
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-200/90">
+                    Total Spent
+                  </span>
+                  <span className="text-4xl sm:text-5xl font-black tabular-nums leading-none">
+                    {fmt(poolSpent)}
+                  </span>
+                  <span className="text-xs text-white/75 tabular-nums hidden sm:inline">
+                    {fmtSecondary(poolSpent)}
+                    {stats.preTripSpent > 0 && ` · ${fmt(stats.preTripSpent)} pre-trip`}
+                  </span>
+                </>
+              ) : isActive ? (
+                <>
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-white/80">
+                    {linkedGoal ? 'Left Today' : 'Spent Today'}
+                  </span>
+                  <span className="text-4xl sm:text-5xl font-black tabular-nums leading-none">
+                    {linkedGoal
+                      ? stats.todayLeft < -0.005
+                        ? `−${fmt(Math.abs(stats.todayLeft))}`
+                        : fmt(stats.todayLeft)
+                      : fmt(stats.spentToday)}
+                  </span>
+                  <span className="text-xs text-white/85 tabular-nums hidden sm:inline">
+                    {linkedGoal
+                      ? `of ${fmt(perDayRemaining)}/d · ${
+                          stats.overspentAmount > 0
+                            ? `−${fmt(stats.overspentAmount)} over pool`
+                            : `${fmt(poolRemaining)} pool left`
+                        }`
+                      : `${fmt(poolSpent)} total spent`}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-sky-200/90">
+                    {linkedGoal ? 'Travel Pool Left' : 'Countdown'}
+                  </span>
+                  <span className="text-4xl sm:text-5xl font-black tabular-nums leading-none text-emerald-300">
+                    {linkedGoal
+                      ? stats.overspentAmount > 0
+                        ? `−${fmt(stats.overspentAmount)}`
+                        : fmt(poolRemaining)
+                      : isUpcoming
+                        ? `${stats.daysUntilTrip}d`
+                        : '—'}
+                  </span>
+                  <span className="text-xs text-white/75 tabular-nums hidden sm:inline">
+                    {linkedGoal
+                      ? `${fmtSecondary(poolRemaining)} left${
+                          baselinePerDay > 0 ? ` · ${fmt(baselinePerDay)}/day away` : ''
+                        }`
+                      : 'Link a pool below to set budget'}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Progress Bar inside Hero (when linked pool exists) */}
+          {linkedGoal && poolAmount > 0 && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs gap-2 flex-wrap tabular-nums">
+                <span className="text-white/90 font-semibold">
+                  {isUpcoming ? (
+                    goalTargetBase > 0 ? (
+                      <>
+                        {fmt(poolAmount)} of {fmt(goalTargetBase)} funded{' '}
+                        <span className="text-emerald-300 font-bold">({fundedPct}%)</span>
+                      </>
                     ) : (
-                      format(tripRange.from, 'LLL d, y')
+                      <>{fmt(poolAmount)} funded</>
                     )
                   ) : (
-                    <span>Pick start and end dates</span>
-                  )}
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-auto p-0" align="start">
-                <Calendar
-                  mode="range"
-                  selected={tripRange}
-                  onSelect={handleRangeChange}
-                  numberOfMonths={isMobile ? 1 : 2}
-                  initialFocus
-                  className={cn('p-3 pointer-events-auto')}
-                />
-              </PopoverContent>
-            </Popover>
-
-            {tripStart && tripEnd && (
-              <>
-                {/* Optional Leave / Return times */}
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
-                      <Clock className="w-3 h-3 text-sky-500" />
-                      Leave time
-                    </label>
-                    <div className="relative flex items-center">
-                      <Input
-                        type="time"
-                        value={scheduleMeta.start_time || ''}
-                        onChange={(e) => handleTimeChange('start_time', e.target.value)}
-                        className="h-9 text-xs font-semibold tabular-nums pr-7"
-                      />
-                      {scheduleMeta.start_time && (
-                        <button
-                          type="button"
-                          onClick={() => handleTimeChange('start_time', '')}
-                          title="Clear leave time"
-                          className="absolute right-2 text-muted-foreground hover:text-foreground"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
-                      <Clock className="w-3 h-3 text-sky-500" />
-                      Return time
-                    </label>
-                    <div className="relative flex items-center">
-                      <Input
-                        type="time"
-                        value={scheduleMeta.end_time || ''}
-                        onChange={(e) => handleTimeChange('end_time', e.target.value)}
-                        className="h-9 text-xs font-semibold tabular-nums pr-7"
-                      />
-                      {scheduleMeta.end_time && (
-                        <button
-                          type="button"
-                          onClick={() => handleTimeChange('end_time', '')}
-                          title="Clear return time"
-                          className="absolute right-2 text-muted-foreground hover:text-foreground"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Exclude home days picker */}
-                {spanDates.length > 1 && (
-                  <div className="space-y-2 pt-0.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <Popover>
-                        <PopoverTrigger asChild>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className="h-8 text-xs font-semibold gap-1.5 border-dashed"
-                          >
-                            <HomeIcon className="w-3.5 h-3.5 text-muted-foreground" />
-                            <span>Exclude home days</span>
-                            {scheduleMeta.excluded_dates.length > 0 && (
-                              <Badge variant="secondary" className="h-4 px-1.5 text-[10px] font-bold ml-0.5">
-                                {scheduleMeta.excluded_dates.length}
-                              </Badge>
-                            )}
-                          </Button>
-                        </PopoverTrigger>
-                        <PopoverContent className="w-[300px] sm:w-[340px] p-3.5 space-y-3" align="start">
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <p className="text-xs font-bold text-foreground">Days back home</p>
-                              <p className="text-[11px] text-muted-foreground leading-snug mt-0.5">
-                                Tap any days you're home — they stay in your normal weekly budget and won't count as trip days.
-                              </p>
-                            </div>
-                            {scheduleMeta.excluded_dates.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={handleClearExcludedDates}
-                                className="text-[11px] font-semibold text-sky-600 hover:underline shrink-0"
-                              >
-                                Clear
-                              </button>
-                            )}
-                          </div>
-
-                          <div className="grid grid-cols-4 sm:grid-cols-5 gap-1.5 max-h-[240px] overflow-y-auto pr-0.5">
-                            {spanDates.map((d) => {
-                              const key = format(d, 'yyyy-MM-dd');
-                              const isExcluded = excludedDateSet.has(key);
-                              return (
-                                <button
-                                  type="button"
-                                  key={key}
-                                  onClick={() => handleToggleExcludedDate(key)}
-                                  className={cn(
-                                    'rounded-lg border px-1.5 py-1.5 text-center transition-all cursor-pointer flex flex-col items-center justify-center',
-                                    isExcluded
-                                      ? 'border-dashed border-amber-400 bg-amber-500/10 text-amber-800 dark:text-amber-300'
-                                      : 'border-border bg-card hover:border-sky-400 hover:bg-sky-50/50 dark:hover:bg-sky-950/30 text-foreground',
-                                  )}
-                                >
-                                  <span className="text-[9px] font-semibold uppercase tracking-wider text-muted-foreground leading-none">
-                                    {format(d, 'EEE')}
-                                  </span>
-                                  <span className={cn('text-xs font-bold tabular-nums leading-tight mt-0.5', isExcluded && 'line-through')}>
-                                    {format(d, 'd MMM')}
-                                  </span>
-                                  <span className={cn('text-[8px] font-bold uppercase tracking-wider mt-0.5 leading-none', isExcluded ? 'text-amber-700 dark:text-amber-400' : 'text-sky-600')}>
-                                    {isExcluded ? 'Home' : 'Away'}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </PopoverContent>
-                      </Popover>
-
-                      {scheduleMeta.excluded_dates.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={handleClearExcludedDates}
-                          className="text-[11px] font-medium text-muted-foreground hover:text-foreground"
-                        >
-                          Reset home days
-                        </button>
-                      )}
-                    </div>
-
-                    {scheduleMeta.excluded_dates.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {scheduleMeta.excluded_dates.map((key) => {
-                          const d = parseLocalDateOnly(key);
-                          return (
-                            <span
-                              key={key}
-                              className="inline-flex items-center gap-1 rounded-full border border-dashed border-amber-400/70 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300"
-                            >
-                              {d ? format(d, 'EEE d MMM') : key}
-                              <button
-                                type="button"
-                                onClick={() => handleToggleExcludedDate(key)}
-                                className="hover:text-foreground ml-0.5"
-                                title="Include day in trip again"
-                              >
-                                <X className="w-3 h-3" />
-                              </button>
-                            </span>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Summary strip */}
-                <div className="flex items-center gap-3 flex-wrap text-xs text-muted-foreground pt-0.5">
-                  <span>
-                    <span className="font-black text-foreground tabular-nums text-sm">{tripDays}</span>{' '}
-                    {stats.excludedDaysCount > 0 ? 'away days' : 'days'}
-                  </span>
-                  <span className="text-border">·</span>
-                  <span>
-                    <span className="font-black text-foreground tabular-nums text-sm">{tripWeeks.toFixed(1)}</span> weeks
-                  </span>
-                  {stats.excludedDaysCount > 0 && (
                     <>
-                      <span className="text-border">·</span>
-                      <span className="text-amber-700 dark:text-amber-400 font-semibold">
-                        {stats.excludedDaysCount} home excluded
-                      </span>
+                      {fmt(poolSpent)} spent of {fmt(poolAmount)} pool ({Math.round(poolPctUsed)}%)
                     </>
                   )}
-                </div>
+                </span>
+                <span className="text-sky-200 font-bold">
+                  {isUpcoming && stats.preTripSpent > 0
+                    ? `${fmt(stats.preTripSpent)} pre-trip · ${fmt(Math.max(0, stats.groundBudget))} ground`
+                    : isUpcoming && baselinePerDay > 0
+                      ? `${fmt(baselinePerDay)}/day on the ground`
+                      : isActive
+                        ? `${stats.daysRemaining}d left`
+                        : stats.overspentAmount > 0
+                          ? `${fmt(stats.overspentAmount)} over pool`
+                          : `${fmt(poolRemaining)} left over`}
+                </span>
+              </div>
+              <div className="h-2 w-full rounded-full bg-white/20 overflow-hidden">
+                <div
+                  className={cn(
+                    'h-full rounded-full transition-all duration-500',
+                    isUpcoming
+                      ? fundedPct >= 100
+                        ? 'bg-emerald-400'
+                        : 'bg-gradient-to-r from-[#FF2EB8] to-sky-300'
+                      : stats.overspentAmount > 0
+                        ? 'bg-amber-300'
+                        : 'bg-white',
+                  )}
+                  style={{
+                    width: `${Math.min(100, Math.max(3, isUpcoming ? fundedPct : poolPctUsed))}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
 
-                {(scheduleMeta.start_time || scheduleMeta.end_time) && (
-                  <p className="text-[11px] text-muted-foreground leading-snug">
-                    {scheduleMeta.start_time && `Before ${scheduleMeta.start_time} on ${format(tripStart, 'EEE d MMM')}`}
-                    {scheduleMeta.start_time && scheduleMeta.end_time && ' and '}
-                    {scheduleMeta.end_time && `after ${scheduleMeta.end_time} on ${format(tripEnd, 'EEE d MMM')}`}
-                    {' '}stays in your normal weekly budget.
-                  </p>
+          {/* Hero Action Footer */}
+          <div className="pt-3.5 border-t border-white/15 flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setSettingsOpen(v => !v)}
+                className={cn(
+                  'rounded-xl h-8 px-3 text-xs font-bold gap-1.5 transition-all',
+                  settingsOpen
+                    ? 'bg-white text-slate-900 hover:bg-slate-100'
+                    : 'bg-white/15 hover:bg-white/25 text-white border border-white/20',
                 )}
-              </>
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                {settingsOpen ? 'Hide Schedule & Pool' : 'Schedule & Pool'}
+              </Button>
+
+              {isActive && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={onOpenHolidayHub}
+                  className="rounded-xl h-8 px-3 text-xs font-bold gap-1.5 bg-white text-sky-700 hover:bg-sky-50 shadow-xs"
+                >
+                  <Plane className="w-3.5 h-3.5" /> Holiday Hub
+                </Button>
+              )}
+
+              <LogTripExpenseDialog
+                tripId={trip.id}
+                tripName={trip.name}
+                categories={categories}
+                trigger={
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="rounded-xl h-8 px-3 text-xs font-bold gap-1.5 bg-white/15 hover:bg-white/25 text-white border border-white/20"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Log Expense
+                  </Button>
+                }
+              />
+
+              {(isActive || isPast) && (
+                <BulkReconcileDialog
+                  tripId={trip.id}
+                  tripName={trip.name}
+                  tripStart={trip.start_date}
+                  tripEnd={trip.end_date}
+                  trigger={
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="rounded-xl h-8 px-3 text-xs font-semibold gap-1.5 bg-white/10 hover:bg-white/20 text-white/90 border border-white/15"
+                    >
+                      <Receipt className="w-3.5 h-3.5" /> Bulk Paste
+                    </Button>
+                  }
+                />
+              )}
+            </div>
+
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <button
+                  type="button"
+                  title="Delete trip"
+                  className="h-8 px-2.5 rounded-xl bg-white/5 hover:bg-rose-500/30 text-white/70 hover:text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Delete</span>
+                </button>
+              </AlertDialogTrigger>
+              <AlertDialogContent className="rounded-2xl">
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Delete &ldquo;{trip.name}&rdquo;?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    This will remove the trip and untag any transactions assigned to it. The linked money pool will not be affected.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Cancel</AlertDialogCancel>
+                  <AlertDialogAction onClick={onDelete}>Delete</AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          </div>
+        </div>
+      </div>
+
+      {/* ═══ 2. COLLAPSIBLE SCHEDULE & POOL DRAWER ═══ */}
+      {settingsOpen && (
+        <Card className="rounded-2xl border-slate-200/90 shadow-2xs overflow-hidden">
+          <div className="px-4 sm:px-5 py-2.5 border-b border-slate-100 bg-slate-50/70 flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-widest text-slate-500 flex items-center gap-1.5">
+              <SlidersHorizontal className="w-3.5 h-3.5 text-sky-500" />
+              Trip Schedule &amp; Pool Setup
+            </span>
+            {!isUndated && (
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(false)}
+                className="text-xs font-bold text-sky-600 hover:text-sky-800 cursor-pointer"
+              >
+                Done
+              </button>
             )}
           </div>
 
-          {/* Pool linkage */}
-          <div className="p-4 sm:p-6 space-y-3">
-            <div className="flex items-center gap-2">
-              <div className="w-7 h-7 rounded-lg bg-emerald-500/10 flex items-center justify-center">
-                <Wallet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-slate-100">
+            {/* Schedule column */}
+            <div className="p-4 sm:p-5 space-y-3">
+              <div className="flex items-center gap-2">
+                <div className="w-6 h-6 rounded-lg bg-sky-500/10 flex items-center justify-center">
+                  <CalendarIcon className="w-3.5 h-3.5 text-sky-600" />
+                </div>
+                <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                  Dates, Times &amp; Home Days
+                </p>
               </div>
-              <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Travel pool</p>
-            </div>
-            <Select value={trip.goal_id || '__none__'} onValueChange={handlePoolChange}>
-              <SelectTrigger className="w-full h-11 font-semibold">
-                <SelectValue placeholder="Link a money pool…" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__none__">No pool linked</SelectItem>
-                {goals
-                  .filter(g => !isGoalArchived(g) || g.id === trip.goal_id)
-                  .map(g => (
-                    <SelectItem key={g.id} value={g.id}>
-                      {g.name}{isGoalArchived(g) ? ' (Archived)' : ''} — {fmt(convertToBase(g.assigned_amount || 0, g.currency || baseCurrency))}
-                    </SelectItem>
-                  ))}
-              </SelectContent>
-            </Select>
-            <p className="text-[11px] text-muted-foreground leading-relaxed">
-              Pick a money pool from your Pools page — spending during your trip dates automatically deducts from it.
-            </p>
-          </div>
-        </div>
-      </Card>
 
-      {/* Settlement / Deduction Sync Card (for past trips or active trips with unsettled spend) */}
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button
+                    variant="outline"
+                    className={cn(
+                      'justify-start text-left font-semibold w-full h-10 rounded-xl text-xs sm:text-sm',
+                      !tripRange && 'text-muted-foreground font-normal',
+                    )}
+                  >
+                    <CalendarIcon className="mr-2 h-4 w-4 text-muted-foreground shrink-0" />
+                    {tripRange?.from ? (
+                      tripRange.to ? (
+                        <span className="tabular-nums truncate">
+                          {format(tripRange.from, 'LLL d, y')} → {format(tripRange.to, 'LLL d, y')}
+                        </span>
+                      ) : (
+                        format(tripRange.from, 'LLL d, y')
+                      )
+                    ) : (
+                      <span>Pick start and end dates</span>
+                    )}
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-auto p-0" align="start">
+                  <Calendar
+                    mode="range"
+                    selected={tripRange}
+                    onSelect={handleRangeChange}
+                    numberOfMonths={isMobile ? 1 : 2}
+                    initialFocus
+                    className="p-3 pointer-events-auto"
+                  />
+                </PopoverContent>
+              </Popover>
+
+              {tripStart && tripEnd && (
+                <>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                        <Clock className="w-3 h-3 text-sky-500" /> Leave time
+                      </label>
+                      <div className="relative flex items-center">
+                        <Input
+                          type="time"
+                          value={scheduleMeta.start_time || ''}
+                          onChange={e => handleTimeChange('start_time', e.target.value)}
+                          className="h-9 rounded-xl text-xs font-semibold tabular-nums pr-7"
+                        />
+                        {scheduleMeta.start_time && (
+                          <button
+                            type="button"
+                            onClick={() => handleTimeChange('start_time', '')}
+                            title="Clear leave time"
+                            className="absolute right-2 text-muted-foreground hover:text-foreground cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                        <Clock className="w-3 h-3 text-sky-500" /> Return time
+                      </label>
+                      <div className="relative flex items-center">
+                        <Input
+                          type="time"
+                          value={scheduleMeta.end_time || ''}
+                          onChange={e => handleTimeChange('end_time', e.target.value)}
+                          className="h-9 rounded-xl text-xs font-semibold tabular-nums pr-7"
+                        />
+                        {scheduleMeta.end_time && (
+                          <button
+                            type="button"
+                            onClick={() => handleTimeChange('end_time', '')}
+                            title="Clear return time"
+                            className="absolute right-2 text-muted-foreground hover:text-foreground cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {spanDates.length > 1 && (
+                    <div className="space-y-2 pt-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-8 rounded-xl text-xs font-semibold gap-1.5 border-dashed"
+                            >
+                              <HomeIcon className="w-3.5 h-3.5 text-muted-foreground" />
+                              <span>Exclude home days</span>
+                              {scheduleMeta.excluded_dates.length > 0 && (
+                                <Badge variant="secondary" className="h-4 px-1.5 text-[10px] font-bold ml-0.5">
+                                  {scheduleMeta.excluded_dates.length}
+                                </Badge>
+                              )}
+                            </Button>
+                          </PopoverTrigger>
+                          <PopoverContent className="w-[300px] sm:w-[340px] p-3.5 space-y-3 rounded-2xl" align="start">
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <p className="text-xs font-bold text-foreground">Days back home</p>
+                                <p className="text-[11px] text-muted-foreground leading-snug mt-0.5">
+                                  Tap any days you&apos;re home — they stay in your normal weekly budget and won&apos;t count as trip days.
+                                </p>
+                              </div>
+                              {scheduleMeta.excluded_dates.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={handleClearExcludedDates}
+                                  className="text-[11px] font-semibold text-sky-600 hover:underline shrink-0 cursor-pointer"
+                                >
+                                  Clear
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="grid grid-cols-4 sm:grid-cols-5 gap-1.5 max-h-[240px] overflow-y-auto pr-0.5">
+                              {spanDates.map(d => {
+                                const key = format(d, 'yyyy-MM-dd');
+                                const isExcluded = excludedDateSet.has(key);
+                                return (
+                                  <button
+                                    type="button"
+                                    key={key}
+                                    onClick={() => handleToggleExcludedDate(key)}
+                                    className={cn(
+                                      'rounded-lg border px-1.5 py-1.5 text-center transition-all cursor-pointer flex flex-col items-center justify-center',
+                                      isExcluded
+                                        ? 'border-dashed border-amber-400 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                                        : 'border-border bg-card hover:border-sky-400 hover:bg-sky-50/50 text-foreground',
+                                    )}
+                                  >
+                                    <span className="text-[9px] font-semibold uppercase tracking-wider text-muted-foreground leading-none">
+                                      {format(d, 'EEE')}
+                                    </span>
+                                    <span
+                                      className={cn(
+                                        'text-xs font-bold tabular-nums leading-tight mt-0.5',
+                                        isExcluded && 'line-through',
+                                      )}
+                                    >
+                                      {format(d, 'd MMM')}
+                                    </span>
+                                    <span
+                                      className={cn(
+                                        'text-[8px] font-bold uppercase tracking-wider mt-0.5 leading-none',
+                                        isExcluded ? 'text-amber-700' : 'text-sky-600',
+                                      )}
+                                    >
+                                      {isExcluded ? 'Home' : 'Away'}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </PopoverContent>
+                        </Popover>
+
+                        {scheduleMeta.excluded_dates.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleClearExcludedDates}
+                            className="text-[11px] font-medium text-muted-foreground hover:text-foreground cursor-pointer"
+                          >
+                            Reset home days
+                          </button>
+                        )}
+                      </div>
+
+                      {scheduleMeta.excluded_dates.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {scheduleMeta.excluded_dates.map(key => {
+                            const d = parseLocalDateOnly(key);
+                            return (
+                              <span
+                                key={key}
+                                className="inline-flex items-center gap-1 rounded-full border border-dashed border-amber-400/70 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+                              >
+                                {d ? format(d, 'EEE d MMM') : key}
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleExcludedDate(key)}
+                                  className="hover:text-foreground ml-0.5 cursor-pointer"
+                                  title="Include day in trip again"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {(scheduleMeta.start_time || scheduleMeta.end_time) && (
+                    <p className="text-[11px] text-muted-foreground leading-snug">
+                      {scheduleMeta.start_time &&
+                        `Before ${scheduleMeta.start_time} on ${format(tripStart, 'EEE d MMM')}`}
+                      {scheduleMeta.start_time && scheduleMeta.end_time && ' and '}
+                      {scheduleMeta.end_time &&
+                        `after ${scheduleMeta.end_time} on ${format(tripEnd, 'EEE d MMM')}`}{' '}
+                      stays in your normal weekly budget.
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* Pool linkage column */}
+            <div className="p-4 sm:p-5 space-y-3">
+              <div className="flex items-center gap-2">
+                <div className="w-6 h-6 rounded-lg bg-emerald-500/10 flex items-center justify-center">
+                  <Wallet className="w-3.5 h-3.5 text-emerald-600" />
+                </div>
+                <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                  Linked Travel Pool
+                </p>
+              </div>
+              <Select value={trip.goal_id || '__none__'} onValueChange={handlePoolChange}>
+                <SelectTrigger className="w-full h-10 rounded-xl font-semibold text-xs sm:text-sm">
+                  <SelectValue placeholder="Link a money pool…" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__none__">No pool linked</SelectItem>
+                  {goals
+                    .filter(g => !isGoalArchived(g) || g.id === trip.goal_id)
+                    .map(g => (
+                      <SelectItem key={g.id} value={g.id}>
+                        {g.name}
+                        {isGoalArchived(g) ? ' (Archived)' : ''} —{' '}
+                        {fmt(convertToBase(g.assigned_amount || 0, g.currency || baseCurrency))}
+                      </SelectItem>
+                    ))}
+                </SelectContent>
+              </Select>
+              <p className="text-[11px] text-muted-foreground leading-relaxed">
+                Pick a money pool from your Pools page — card spend during your trip dates automatically deducts from it instead of your weekly allowance.
+              </p>
+            </div>
+          </div>
+        </Card>
+      )}
+
+      {/* ═══ 3. ACTIVE TRIP PACING ADVISOR ═══ */}
+      {isActive && activePacingAdvice && (() => {
+        const styles = {
+          celebrate: { wrapper: 'border-fuchsia-200/90 bg-fuchsia-50/75', badge: 'bg-fuchsia-600 text-white', Icon: Sparkles },
+          good: { wrapper: 'border-emerald-200/90 bg-emerald-50/75', badge: 'bg-emerald-600 text-white', Icon: TrendingDown },
+          neutral: { wrapper: 'border-sky-200/90 bg-sky-50/75', badge: 'bg-sky-600 text-white', Icon: Gauge },
+          caution: { wrapper: 'border-amber-200/90 bg-amber-50/80', badge: 'bg-amber-500 text-white', Icon: Flame },
+          warn: { wrapper: 'border-orange-300/90 bg-orange-50/85', badge: 'bg-orange-600 text-white', Icon: AlertTriangle },
+          danger: { wrapper: 'border-rose-300/90 bg-rose-50/85', badge: 'bg-rose-600 text-white', Icon: AlertTriangle },
+        }[activePacingAdvice.tone];
+        const AdviceIcon = styles.Icon;
+        return (
+          <div className={cn('rounded-2xl border p-3.5 sm:p-4 flex items-start gap-3 shadow-2xs', styles.wrapper)}>
+            <AdviceIcon className="w-4 h-4 mt-0.5 shrink-0 text-foreground/80" />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0', styles.badge)}>
+                  {activePacingAdvice.badge}
+                </span>
+                <p className="text-xs sm:text-sm font-extrabold text-foreground leading-snug">
+                  {activePacingAdvice.headline}
+                </p>
+              </div>
+              <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
+                {activePacingAdvice.message}
+              </p>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ═══ 4. SETTLEMENT / ARCHIVE CARD ═══ */}
       {(isPast || isActive) && (
         <TripSettleCard
           trip={trip}
@@ -908,378 +1507,306 @@ function TripPanel({
 
       {tripStart && tripEnd && (
         <>
-          {/* ============ PAST TRIP — "What did I actually spend?" ============ */}
-          {isPast && (
-            <>
-              {/* Total spent hero */}
-              <Card className="overflow-hidden border-emerald-500/20 bg-gradient-to-br from-emerald-500/[0.08] via-emerald-500/[0.03] to-transparent">
-                <CardContent className="p-5 sm:p-6 space-y-4">
-                  <div className="flex items-start justify-between gap-4 flex-wrap">
-                    <div className="space-y-1">
-                      <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-700 dark:text-emerald-400">
-                        Total spent on this holiday
-                      </p>
-                      <p className="text-4xl sm:text-6xl font-black tabular-nums text-emerald-600 leading-none">
-                        {fmt(poolSpent)}
-                      </p>
-                      <p className="text-xs sm:text-sm text-muted-foreground tabular-nums">
-                        {fmtGbp(poolSpent)} · over {tripDays} days
-                        {stats.preTripSpent > 0 && ` (${fmt(stats.preTripSpent)} pre-trip · ${fmt(stats.onTripSpent)} away)`}
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      <BulkReconcileDialog
-                        tripId={trip.id}
-                        tripName={trip.name}
-                        tripStart={trip.start_date}
-                        tripEnd={trip.end_date}
-                      />
-                      <LogTripExpenseDialog tripId={trip.id} tripName={trip.name} categories={categories} />
-                    </div>
-                  </div>
-
-                  {/* Breakdown chips */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-emerald-500/15">
-                    <div>
-                      <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/70 mb-1">Holiday Spend</p>
-                      <p className="text-xl font-black tabular-nums text-sky-600">{fmt(poolSpent)}</p>
-                      <p className="text-[10px] text-muted-foreground mt-0.5">{stats.tripTransactions.length} transactions</p>
-                    </div>
-                    <div>
-                      <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/70 mb-1">Fixed bills during trip</p>
-                      <p className="text-xl font-black tabular-nums text-red-500">{fmt(fixedBillsDuringTrip)}</p>
-                      <p className="text-[10px] text-muted-foreground mt-0.5">{tripWeeks.toFixed(1)} wks × {fmt(snapshot.weeklyFixedCosts)}/wk</p>
-                    </div>
-                    <div>
-                      <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/70 mb-1">Daily average (away)</p>
-                      <p className="text-xl font-black tabular-nums text-foreground">{fmt(stats.onTripSpent / Math.max(1, tripDays))}</p>
-                      <p className="text-[10px] text-muted-foreground mt-0.5">Per day on the ground</p>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-
-              {/* Pool vs spent variance */}
-              {linkedGoal && poolAmount > 0 && (
-                <Card>
-                  <CardContent className="p-4 sm:p-5 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <Wallet className="w-4 h-4 text-muted-foreground" />
-                        <p className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">Pool vs actual ({linkedGoal.name})</p>
-                      </div>
-                      <Badge variant="outline" className="text-[10px]">
-                        {stats.needsSettlement ? 'Unsettled' : 'Settled ✓'}
-                      </Badge>
-                    </div>
-                    <div className="grid grid-cols-3 gap-3 text-sm">
-                      <div>
-                        <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Budgeted</p>
-                        <p className="text-base sm:text-lg font-bold tabular-nums">{fmt(poolAmount)}</p>
-                      </div>
-                      <div>
-                        <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Spent</p>
-                        <p className="text-base sm:text-lg font-bold tabular-nums">{fmt(poolSpent)}</p>
-                      </div>
-                      <div>
-                        <p className="text-[10px] text-muted-foreground uppercase tracking-wider">
-                          {stats.overspentAmount > 0 ? 'Over by' : 'Left over'}
-                        </p>
-                        <p className={cn('text-base sm:text-lg font-bold tabular-nums', stats.overspentAmount > 0 ? 'text-destructive' : 'text-emerald-600')}>
-                          {fmt(stats.overspentAmount > 0 ? stats.overspentAmount : poolRemaining)}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="h-2 bg-muted rounded-full overflow-hidden">
-                      <div
-                        className={cn('h-full', stats.overspentAmount > 0 ? 'bg-destructive' : 'bg-emerald-500')}
-                        style={{ width: `${Math.min(poolPctUsed, 100)}%` }}
-                      />
-                    </div>
-                  </CardContent>
-                </Card>
-              )}
-
-              {/* Daily breakdown + feed + categories */}
-              <TripDailyBreakdown
-                tripId={trip.id}
-                trip={trip}
-                startDate={tripStart}
-                endDate={tripEnd}
-                poolTotal={stats.groundBudget}
-                transactions={transactions}
-                allTrips={allTrips}
-                selectedDate={selectedDayFilter}
-                onSelectDate={setSelectedDayFilter}
-                currency={baseCurrency}
-              />
-              <TripTransactionsList
-                trip={trip}
-                goal={linkedGoal}
-                tripTransactions={stats.tripTransactions}
-                allTransactions={transactions}
-                categories={categories}
-                baseCurrency={baseCurrency}
-                selectedDateFilter={selectedDayFilter}
-                onClearDateFilter={() => setSelectedDayFilter(null)}
-              />
-              <TripCategoryBreakdown
-                tripId={trip.id}
-                trip={trip}
-                startDate={trip.start_date}
-                endDate={trip.end_date}
-                transactions={transactions}
-                allTrips={allTrips}
-                categories={categories}
-                currency={baseCurrency}
-              />
-            </>
-          )}
-
-          {/* ============ ACTIVE TRIP — "How am I tracking right now?" ============ */}
-          {isActive && (
-            <>
-              {/* Pool hero (live) */}
-              <Card className="overflow-hidden border-sky-500/20 bg-gradient-to-br from-sky-500/[0.08] via-sky-500/[0.03] to-transparent">
-                <CardContent className="p-5 sm:p-6">
-                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                    <div className="space-y-1">
-                      <p className="text-[10px] font-bold uppercase tracking-widest text-sky-700 dark:text-sky-400">Travel Pool</p>
-                      <p className="text-4xl sm:text-5xl font-black tabular-nums text-sky-600 leading-none">{fmt(poolAmount)}</p>
-                      <p className="text-xs sm:text-sm text-muted-foreground tabular-nums">{fmtGbp(poolAmount)}</p>
-                      <p className="text-xs text-muted-foreground pt-1">
-                        {linkedGoal ? `From: ${linkedGoal.name}` : 'Link a pool above to set a budget'}
-                      </p>
-                      <div className="pt-2 flex gap-2 flex-wrap">
-                        <LogTripExpenseDialog tripId={trip.id} tripName={trip.name} categories={categories} />
-                        <BulkReconcileDialog
-                          tripId={trip.id}
-                          tripName={trip.name}
-                          tripStart={trip.start_date}
-                          tripEnd={trip.end_date}
-                          trigger={<Button size="sm" variant="ghost" className="gap-1.5"><Receipt className="w-3.5 h-3.5" /> Bulk paste</Button>}
-                        />
-                      </div>
-                    </div>
-                    {linkedGoal && poolAmount > 0 && (
-                      <div className="flex items-start gap-5 sm:gap-6 pt-3 sm:pt-0 border-t sm:border-t-0 border-sky-200/60 flex-wrap">
-                        <div className="sm:text-right space-y-1">
-                          <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/70">Remaining</p>
-                          <p className={cn('text-2xl font-black tabular-nums', stats.overspentAmount > 0 ? 'text-amber-600' : 'text-foreground')}>
-                            {stats.overspentAmount > 0 ? `−${fmt(stats.overspentAmount)}` : fmt(poolRemaining)}
-                          </p>
-                          <p className="text-xs text-muted-foreground tabular-nums">{poolPctUsed.toFixed(0)}% used ({fmt(poolSpent)})</p>
-                        </div>
-                        <div className="sm:text-right space-y-1 pl-5 sm:pl-6 border-l border-border/60">
-                          <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/70">Left today</p>
-                          <p className={cn('text-2xl font-black tabular-nums', stats.todayLeft < -0.005 ? 'text-amber-600' : 'text-emerald-600')}>
-                            {stats.todayLeft < -0.005 ? `−${fmt(Math.abs(stats.todayLeft))}` : fmt(stats.todayLeft)}
-                          </p>
-                          <p className="text-xs text-muted-foreground tabular-nums">
-                            of {fmt(perDayRemaining)}/d · {stats.daysRemaining}d left
-                            {Math.abs(perDayDelta) > 0.5 && (
-                              <span className={cn('ml-1', perDayDelta > 0 ? 'text-emerald-600' : 'text-destructive')}>
-                                ({perDayDelta > 0 ? '+' : ''}{fmt(perDayDelta)})
-                              </span>
-                            )}
-                          </p>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
-
-              {/* Pacing Advisor (matches Holiday Hub on Home) */}
-              {(() => {
-                const weekSpend = computeWeekVariableSpend(
-                  transactions,
-                  categories,
-                  startOfWeek(new Date(), { weekStartsOn: 1 }),
-                  allTrips,
-                  goals,
-                  convertToBase,
-                );
-                const weeklyBudgetTotal = (snapshot.weeklyEssentialBudget || 0) + (snapshot.weeklyFunBudget || 0);
-                const weeklyBackupRemaining = Math.max(0, Math.round((weeklyBudgetTotal - weekSpend.totalSpent) * 100) / 100);
-                const advice = computeTripPacingAdvice({
-                  stats,
-                  weeklyBackupRemaining,
-                  fmt,
-                });
-                if (!advice) return null;
-                const styles = {
-                  celebrate: { wrapper: 'border-fuchsia-200/90 bg-fuchsia-50/70', badge: 'bg-fuchsia-600 text-white', Icon: Sparkles },
-                  good: { wrapper: 'border-emerald-200/90 bg-emerald-50/70', badge: 'bg-emerald-600 text-white', Icon: TrendingDown },
-                  neutral: { wrapper: 'border-sky-200/90 bg-sky-50/70', badge: 'bg-sky-600 text-white', Icon: Gauge },
-                  caution: { wrapper: 'border-amber-200/90 bg-amber-50/75', badge: 'bg-amber-500 text-white', Icon: Flame },
-                  warn: { wrapper: 'border-orange-300/90 bg-orange-50/80', badge: 'bg-orange-600 text-white', Icon: AlertTriangle },
-                  danger: { wrapper: 'border-rose-300/90 bg-rose-50/80', badge: 'bg-rose-600 text-white', Icon: AlertTriangle },
-                }[advice.tone];
-                const AdviceIcon = styles.Icon;
-                return (
-                  <div className={cn('rounded-2xl border p-3.5 sm:p-4 flex items-start gap-3', styles.wrapper)}>
-                    <AdviceIcon className="w-4 h-4 mt-0.5 shrink-0 text-foreground/80" />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0', styles.badge)}>
-                          {advice.badge}
-                        </span>
-                        <p className="text-xs sm:text-sm font-extrabold text-foreground leading-snug">{advice.headline}</p>
-                      </div>
-                      <p className="text-xs text-muted-foreground mt-1 leading-relaxed">{advice.message}</p>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* In-trip tracker */}
-              <Card className="border-sky-500/30 bg-sky-500/[0.03]">
-                <CardContent className="p-4 sm:p-5 space-y-3">
-                  <div className="flex items-center gap-2">
-                    <TrendingDown className="w-4 h-4 text-sky-500" />
-                    <p className="text-[11px] font-bold uppercase tracking-widest text-sky-700 dark:text-sky-400">Trip in progress</p>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    <div>
-                      <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Day</p>
-                      <p className="text-xl font-black tabular-nums">{stats.dayIndex} / {stats.totalDays}</p>
-                    </div>
-                    <div>
-                      <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Spent today</p>
-                      <p className="text-xl font-black tabular-nums">{fmt(stats.spentToday)}</p>
-                    </div>
-                    <div>
-                      <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Daily burn</p>
-                      <p className="text-xl font-black tabular-nums text-sky-600">{fmt(stats.dailyBurnRate)}</p>
-                    </div>
-                    <div>
-                      <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Projected end</p>
-                      <p className={cn('text-xl font-black tabular-nums', stats.projectedTotalEnd > poolAmount && linkedGoal ? 'text-destructive' : 'text-emerald-600')}>
-                        {fmt(stats.projectedTotalEnd)}
-                      </p>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-
-              <TripDailyBreakdown
-                tripId={trip.id}
-                trip={trip}
-                startDate={tripStart}
-                endDate={tripEnd}
-                poolTotal={stats.groundBudget}
-                transactions={transactions}
-                allTrips={allTrips}
-                selectedDate={selectedDayFilter}
-                onSelectDate={setSelectedDayFilter}
-                currency={baseCurrency}
-              />
-              <TripTransactionsList
-                trip={trip}
-                goal={linkedGoal}
-                tripTransactions={stats.tripTransactions}
-                allTransactions={transactions}
-                categories={categories}
-                baseCurrency={baseCurrency}
-                selectedDateFilter={selectedDayFilter}
-                onClearDateFilter={() => setSelectedDayFilter(null)}
-              />
-              <TripCategoryBreakdown
-                tripId={trip.id}
-                trip={trip}
-                startDate={trip.start_date}
-                endDate={trip.end_date}
-                transactions={transactions}
-                allTrips={allTrips}
-                categories={categories}
-                currency={baseCurrency}
-              />
-            </>
-          )}
-
-          {/* ============ UPCOMING TRIP — "Am I ready?" ============ */}
+          {/* ═══ UPCOMING TRIP VIEW ═══ */}
           {isUpcoming && (
             <>
-              {/* Countdown + funding hero */}
-              <Card className="overflow-hidden border-sky-500/20 bg-gradient-to-br from-sky-500/[0.08] via-sky-500/[0.03] to-transparent">
-                <CardContent className="p-5 sm:p-6">
-                  <div className="flex items-start justify-between gap-4 flex-wrap">
-                    <div className="space-y-1">
-                      <p className="text-[10px] font-bold uppercase tracking-widest text-sky-700 dark:text-sky-400">Departing in</p>
-                      <p className="text-4xl sm:text-6xl font-black tabular-nums text-sky-600 leading-none">{stats.daysUntilTrip}<span className="text-xl sm:text-2xl text-muted-foreground ml-1">days</span></p>
-                      <p className="text-xs sm:text-sm text-muted-foreground pt-1">
-                        {tripDays} day trip · {tripWeeks.toFixed(1)} weeks away from normal spend
-                      </p>
-                    </div>
-                    <div className="sm:text-right space-y-1">
-                      <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/70">Travel pool left</p>
-                      <p className={cn('text-3xl font-black tabular-nums', stats.overspentAmount > 0 ? 'text-destructive' : 'text-emerald-600')}>{fmt(poolRemaining)}</p>
-                      {poolAmount > 0 && (
-                        <p className="text-xs text-muted-foreground tabular-nums">
-                          Pre-trip spent {fmt(poolSpent)} of {fmt(poolAmount)}
-                        </p>
-                      )}
-                      <p className="text-xs text-muted-foreground tabular-nums">{fmtGbp(poolRemaining)} left</p>
-                      {poolAmount > 0 && tripDays > 0 && (
-                        <p className="text-xs text-muted-foreground pt-1">{fmt(baselinePerDay)}/day on the ground</p>
-                      )}
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
+              {/* 4-KPI Bento Strip */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="rounded-2xl border border-slate-200/90 bg-white dark:bg-card p-4 shadow-2xs flex flex-col justify-between">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Spend / Day
+                  </span>
+                  <p className="text-2xl font-black tabular-nums text-emerald-600 mt-1">
+                    {poolAmount > 0 ? fmt(baselinePerDay) : '—'}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Ground pool ÷ {tripDays}d
+                  </p>
+                </div>
 
-              {/* KPI strip */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <Card className="border-emerald-500/20">
-                  <CardContent className="p-4 space-y-1">
-                    <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Spend / day</p>
-                    <p className="text-2xl font-black tabular-nums text-emerald-600">{poolAmount > 0 ? fmt(baselinePerDay) : '—'}</p>
-                    <p className="text-[10px] text-muted-foreground">Ground pool ÷ {tripDays}d</p>
-                  </CardContent>
-                </Card>
-                <Card className="border-sky-500/20">
-                  <CardContent className="p-4 space-y-1">
-                    <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Spend / day ({secondaryLabel})</p>
-                    <p className="text-2xl font-black tabular-nums text-sky-600">{poolAmount > 0 ? fmtGbp(baselinePerDay) : '—'}</p>
-                    <p className="text-[10px] text-muted-foreground">At {audToGbp.toFixed(2)} {baseCurrency}→{secondaryLabel}</p>
-                  </CardContent>
-                </Card>
-                <Card className={cn(linkedGoal && linkedGoal.target_amount > 0 && poolAmount < convertToBase(linkedGoal.target_amount, linkedGoal.currency || baseCurrency) ? 'border-amber-500/30' : 'border-emerald-500/20')}>
-                  <CardContent className="p-4 space-y-1">
-                    <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Pool funded</p>
-                    {linkedGoal && linkedGoal.target_amount > 0 ? (() => {
-                      const targetBase = convertToBase(linkedGoal.target_amount, linkedGoal.currency || baseCurrency);
-                      return (
-                        <>
-                          <p className={cn('text-2xl font-black tabular-nums', poolAmount >= targetBase ? 'text-emerald-600' : 'text-amber-500')}>
-                            {Math.min(100, Math.round((poolAmount / Math.max(1, targetBase)) * 100))}%
-                          </p>
-                          <p className="text-[10px] text-muted-foreground">
-                            {poolAmount >= targetBase ? 'Fully funded 🎉' : `${fmt(targetBase - poolAmount)} to go`}
-                          </p>
-                        </>
-                      );
-                    })() : (
-                      <>
-                        <p className="text-2xl font-black tabular-nums text-muted-foreground">—</p>
-                        <p className="text-[10px] text-muted-foreground">Set a goal target</p>
-                      </>
+                <div className="rounded-2xl border border-slate-200/90 bg-white dark:bg-card p-4 shadow-2xs flex flex-col justify-between">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Daily ({secondaryLabel})
+                  </span>
+                  <p className="text-2xl font-black tabular-nums text-sky-600 mt-1">
+                    {poolAmount > 0 ? fmtSecondary(baselinePerDay) : '—'}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                    At {fxMultiplier.toFixed(2)} {baseCurrency}→{secondaryLabel}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200/90 bg-white dark:bg-card p-4 shadow-2xs flex flex-col justify-between">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Pool Funded
+                  </span>
+                  {linkedGoal && goalTargetBase > 0 ? (
+                    <>
+                      <p
+                        className={cn(
+                          'text-2xl font-black tabular-nums mt-1',
+                          poolAmount >= goalTargetBase ? 'text-emerald-600' : 'text-amber-500',
+                        )}
+                      >
+                        {fundedPct}%
+                      </p>
+                      <p className="text-[11px] text-slate-500 mt-1 tabular-nums truncate">
+                        {poolAmount >= goalTargetBase
+                          ? 'Fully funded 🎉'
+                          : `${fmt(goalTargetBase - poolAmount)} to go`}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-2xl font-black tabular-nums text-slate-400 mt-1">—</p>
+                      <p className="text-[11px] text-slate-500 mt-1">Set a pool target</p>
+                    </>
+                  )}
+                </div>
+
+                <div className="rounded-2xl border border-slate-200/90 bg-white dark:bg-card p-4 shadow-2xs flex flex-col justify-between">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Readiness
+                  </span>
+                  <p
+                    className={cn(
+                      'text-2xl font-black tabular-nums mt-1',
+                      checklistDone === checklist.length ? 'text-emerald-600' : 'text-slate-900 dark:text-foreground',
                     )}
-                  </CardContent>
-                </Card>
-                <Card className={cn(checklistDone === checklist.length ? 'border-emerald-500/20' : 'border-muted')}>
-                  <CardContent className="p-4 space-y-1">
-                    <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Readiness</p>
-                    <p className={cn('text-2xl font-black tabular-nums', checklistDone === checklist.length ? 'text-emerald-600' : 'text-foreground')}>
-                      {Math.round((checklistDone / Math.max(1, checklist.length)) * 100)}%
-                    </p>
-                    <p className="text-[10px] text-muted-foreground">{checklistDone} of {checklist.length} done</p>
+                  >
+                    {checklistPct}%
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {checklistDone} of {checklist.length} done
+                  </p>
+                </div>
+              </div>
+
+              {/* 2-Column Main Content: Pre-Trip Bookings + Cost Preview | Checklist */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                <div className="lg:col-span-7 space-y-4">
+                  <TripTransactionsList
+                    trip={trip}
+                    goal={linkedGoal}
+                    tripTransactions={stats.tripTransactions}
+                    allTransactions={transactions}
+                    categories={categories}
+                    baseCurrency={baseCurrency}
+                    className="rounded-2xl border-slate-200/90 shadow-2xs"
+                  />
+
+                  {/* Estimated Trip Cost */}
+                  <Card className="rounded-2xl border-slate-200/90 shadow-2xs">
+                    <CardContent className="p-4 sm:p-5 space-y-3.5">
+                      <div className="flex items-center gap-2">
+                        <TrendingDown className="w-4 h-4 text-sky-500" />
+                        <p className="text-[11px] font-bold uppercase tracking-widest text-slate-500">
+                          Estimated Trip Cost
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-100">
+                        <div className="pb-3 sm:pb-0 sm:pr-4">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                            Travel Pool
+                          </p>
+                          <p className="text-xl font-black tabular-nums text-sky-600">{fmt(poolAmount)}</p>
+                        </div>
+                        <div className="py-3 sm:py-0 sm:px-4">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                            Fixed Bills
+                          </p>
+                          <p className="text-xl font-black tabular-nums text-rose-500">
+                            {fmt(fixedBillsDuringTrip)}
+                          </p>
+                          <p className="text-[10px] text-slate-400 mt-0.5 tabular-nums">
+                            {tripWeeks.toFixed(1)} wks × {fmt(snapshot.weeklyFixedCosts)}/wk
+                          </p>
+                        </div>
+                        <div className="pt-3 sm:pt-0 sm:pl-4">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                            Total Cost
+                          </p>
+                          <p className="text-xl font-black tabular-nums text-slate-900 dark:text-foreground">
+                            {fmt(totalTripBudget)}
+                          </p>
+                          <p className="text-[10px] text-emerald-600 font-semibold mt-0.5 tabular-nums">
+                            Saving ~{fmt(savedByNotEssentialFun)} vs home
+                          </p>
+                        </div>
+                      </div>
+                    </CardContent>
+                  </Card>
+                </div>
+
+                {/* Right: Pre-trip Checklist */}
+                <Card className="lg:col-span-5 rounded-2xl border-slate-200/90 shadow-2xs">
+                  <CardContent className="p-4 sm:p-5 space-y-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <CheckCircle2 className="w-4 h-4 text-[#FF2EB8]" />
+                        <p className="text-[11px] font-bold uppercase tracking-widest text-slate-500">
+                          Pre-Trip Checklist
+                        </p>
+                      </div>
+                      <Badge
+                        variant="secondary"
+                        className={cn(
+                          'text-[10px] font-bold',
+                          checklistDone === checklist.length
+                            ? 'bg-emerald-100 text-emerald-700'
+                            : 'bg-slate-100 text-slate-600',
+                        )}
+                      >
+                        {checklistDone}/{checklist.length}
+                      </Badge>
+                    </div>
+
+                    <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                      <div
+                        className={cn(
+                          'h-full rounded-full transition-all',
+                          checklistDone === checklist.length ? 'bg-emerald-500' : 'bg-[#FF2EB8]',
+                        )}
+                        style={{ width: `${checklistPct}%` }}
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      {checklist.map((item, idx) => (
+                        <div
+                          key={idx}
+                          className="flex items-center gap-2.5 group rounded-xl px-2 py-1.5 hover:bg-slate-50 transition-colors"
+                        >
+                          <Checkbox
+                            checked={item.done}
+                            onCheckedChange={() => toggleChecklistItem(idx)}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => toggleChecklistItem(idx)}
+                            className={cn(
+                              'flex-1 text-left text-xs sm:text-sm cursor-pointer',
+                              item.done && 'line-through text-muted-foreground',
+                            )}
+                          >
+                            {item.label}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeChecklistItem(idx)}
+                            className="h-6 w-6 rounded-lg flex items-center justify-center text-slate-400 hover:text-destructive sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
+                            title="Remove item"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="flex gap-2 pt-2 border-t border-slate-100">
+                      <Input
+                        placeholder="Add prep task…"
+                        value={newChecklistItem}
+                        onChange={e => setNewChecklistItem(e.target.value)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') addChecklistItem();
+                        }}
+                        className="flex-1 h-9 rounded-xl text-xs"
+                      />
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={addChecklistItem}
+                        disabled={!newChecklistItem.trim()}
+                        className="h-9 rounded-xl px-3"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </Button>
+                    </div>
                   </CardContent>
                 </Card>
               </div>
+            </>
+          )}
 
-              {/* Pre-trip bookings & linked expenses */}
+          {/* ═══ ACTIVE TRIP VIEW ═══ */}
+          {isActive && (
+            <>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="rounded-2xl border border-slate-200/90 bg-white dark:bg-card p-4 shadow-2xs">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Progress
+                  </span>
+                  <p className="text-2xl font-black tabular-nums text-slate-900 dark:text-foreground mt-1">
+                    Day {stats.dayIndex}
+                    <span className="text-sm font-semibold text-slate-400">/{stats.totalDays}</span>
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-1">{stats.daysRemaining}d left</p>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200/90 bg-white dark:bg-card p-4 shadow-2xs">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Spent Today
+                  </span>
+                  <p className="text-2xl font-black tabular-nums text-slate-900 dark:text-foreground mt-1">
+                    {fmt(stats.spentToday)}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                    Target {fmt(perDayRemaining)}/d
+                    {Math.abs(perDayDelta) > 0.5 && (
+                      <span className={cn('ml-1 font-semibold', perDayDelta > 0 ? 'text-emerald-600' : 'text-amber-600')}>
+                        ({perDayDelta > 0 ? '+' : ''}{fmt(perDayDelta)})
+                      </span>
+                    )}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200/90 bg-white dark:bg-card p-4 shadow-2xs">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Daily Burn
+                  </span>
+                  <p className="text-2xl font-black tabular-nums text-sky-600 mt-1">
+                    {fmt(stats.dailyBurnRate)}
+                    <span className="text-xs font-semibold text-slate-400">/d</span>
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                    Plan {fmt(baselinePerDay)}/d
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200/90 bg-white dark:bg-card p-4 shadow-2xs">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Projected End
+                  </span>
+                  <p
+                    className={cn(
+                      'text-2xl font-black tabular-nums mt-1',
+                      stats.projectedTotalEnd > poolAmount && linkedGoal
+                        ? 'text-amber-600'
+                        : 'text-emerald-600',
+                    )}
+                  >
+                    {fmt(stats.projectedTotalEnd)}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                    {linkedGoal ? `vs ${fmt(poolAmount)} pool` : 'At current pace'}
+                  </p>
+                </div>
+              </div>
+
+              <TripDailyBreakdown
+                tripId={trip.id}
+                trip={trip}
+                startDate={tripStart}
+                endDate={tripEnd}
+                poolTotal={stats.groundBudget}
+                transactions={transactions}
+                allTrips={allTrips}
+                selectedDate={selectedDayFilter}
+                onSelectDate={setSelectedDayFilter}
+                currency={baseCurrency}
+                className="rounded-2xl border-slate-200/90 shadow-2xs"
+              />
               <TripTransactionsList
                 trip={trip}
                 goal={linkedGoal}
@@ -1287,75 +1814,118 @@ function TripPanel({
                 allTransactions={transactions}
                 categories={categories}
                 baseCurrency={baseCurrency}
+                selectedDateFilter={selectedDayFilter}
+                onClearDateFilter={() => setSelectedDayFilter(null)}
+                className="rounded-2xl border-slate-200/90 shadow-2xs"
               />
+              <TripCategoryBreakdown
+                tripId={trip.id}
+                trip={trip}
+                startDate={trip.start_date}
+                endDate={trip.end_date}
+                transactions={transactions}
+                allTrips={allTrips}
+                categories={categories}
+                currency={baseCurrency}
+                className="rounded-2xl border-slate-200/90 shadow-2xs"
+              />
+            </>
+          )}
 
-              {/* Total cost preview */}
-              <Card>
-                <CardContent className="p-4 sm:p-5 space-y-4">
-                  <div className="flex items-center gap-2">
-                    <TrendingDown className="w-4 h-4 text-muted-foreground" />
-                    <p className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">Estimated trip cost</p>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-border">
-                    <div className="pb-3 sm:pb-0 sm:pr-5">
-                      <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/70 mb-1.5">Travel pool</p>
-                      <p className="text-2xl font-black tabular-nums text-sky-600">{fmt(poolAmount)}</p>
-                    </div>
-                    <div className="py-3 sm:py-0 sm:px-5">
-                      <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/70 mb-1.5">Fixed bills during trip</p>
-                      <p className="text-2xl font-black tabular-nums text-red-500">{fmt(fixedBillsDuringTrip)}</p>
-                      <p className="text-[10px] text-muted-foreground/70 mt-0.5">{tripWeeks.toFixed(1)} wks × {fmt(snapshot.weeklyFixedCosts)}/wk</p>
-                    </div>
-                    <div className="pt-3 sm:pt-0 sm:pl-5">
-                      <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/70 mb-1.5">Total trip cost</p>
-                      <p className="text-2xl font-black tabular-nums text-foreground">{fmt(totalTripBudget)}</p>
-                      <p className="text-[10px] text-emerald-600 mt-0.5">Saving ~{fmt(savedByNotEssentialFun)} vs normal</p>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
+          {/* ═══ PAST TRIP VIEW ═══ */}
+          {isPast && (
+            <>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="rounded-2xl border border-slate-200/90 bg-white dark:bg-card p-4 shadow-2xs">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Holiday Spend
+                  </span>
+                  <p className="text-2xl font-black tabular-nums text-sky-600 mt-1">
+                    {fmt(poolSpent)}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {stats.tripTransactions.length} transactions
+                  </p>
+                </div>
 
-              {/* Pre-trip checklist */}
-              <Card>
-                <CardContent className="p-4 sm:p-5 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Check className="w-4 h-4 text-muted-foreground" />
-                      <p className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">Pre-trip checklist</p>
-                    </div>
-                    <Badge variant="secondary" className="text-[10px]">{checklistDone} / {checklist.length}</Badge>
-                  </div>
-                  <div className="space-y-1.5">
-                    {checklist.map((item, idx) => (
-                      <div key={idx} className="flex items-center gap-3 group">
-                        <Checkbox checked={item.done} onCheckedChange={() => toggleChecklistItem(idx)} />
-                        <span className={cn('flex-1 text-sm', item.done && 'line-through text-muted-foreground')}>
-                          {item.label}
-                        </span>
-                        <Button
-                          variant="ghost" size="icon"
-                          className="h-7 w-7 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
-                          onClick={() => removeChecklistItem(idx)}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </Button>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="flex gap-2 pt-2 border-t border-border">
-                    <Input
-                      placeholder="Add checklist item…"
-                      value={newChecklistItem}
-                      onChange={(e) => setNewChecklistItem(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === 'Enter') addChecklistItem(); }}
-                      className="flex-1 h-9 text-sm"
-                    />
-                    <Button size="sm" variant="outline" onClick={addChecklistItem} disabled={!newChecklistItem.trim()} className="h-9">
-                      <Plus className="w-3.5 h-3.5" />
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
+                <div className="rounded-2xl border border-slate-200/90 bg-white dark:bg-card p-4 shadow-2xs">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Daily Avg (Away)
+                  </span>
+                  <p className="text-2xl font-black tabular-nums text-slate-900 dark:text-foreground mt-1">
+                    {fmt(stats.onTripSpent / Math.max(1, tripDays))}
+                    <span className="text-xs font-semibold text-slate-400">/d</span>
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-1">Over {tripDays} away days</p>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200/90 bg-white dark:bg-card p-4 shadow-2xs">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Fixed Bills
+                  </span>
+                  <p className="text-2xl font-black tabular-nums text-rose-500 mt-1">
+                    {fmt(fixedBillsDuringTrip)}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                    {tripWeeks.toFixed(1)} wks × {fmt(snapshot.weeklyFixedCosts)}/wk
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200/90 bg-white dark:bg-card p-4 shadow-2xs">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    {stats.overspentAmount > 0 ? 'Over Pool By' : 'Pool Left Over'}
+                  </span>
+                  <p
+                    className={cn(
+                      'text-2xl font-black tabular-nums mt-1',
+                      stats.overspentAmount > 0 ? 'text-amber-600' : 'text-emerald-600',
+                    )}
+                  >
+                    {linkedGoal
+                      ? fmt(stats.overspentAmount > 0 ? stats.overspentAmount : poolRemaining)
+                      : '—'}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {linkedGoal ? (stats.needsSettlement ? 'Unsettled' : 'Settled ✓') : 'No pool linked'}
+                  </p>
+                </div>
+              </div>
+
+              <TripDailyBreakdown
+                tripId={trip.id}
+                trip={trip}
+                startDate={tripStart}
+                endDate={tripEnd}
+                poolTotal={stats.groundBudget}
+                transactions={transactions}
+                allTrips={allTrips}
+                selectedDate={selectedDayFilter}
+                onSelectDate={setSelectedDayFilter}
+                currency={baseCurrency}
+                className="rounded-2xl border-slate-200/90 shadow-2xs"
+              />
+              <TripTransactionsList
+                trip={trip}
+                goal={linkedGoal}
+                tripTransactions={stats.tripTransactions}
+                allTransactions={transactions}
+                categories={categories}
+                baseCurrency={baseCurrency}
+                selectedDateFilter={selectedDayFilter}
+                onClearDateFilter={() => setSelectedDayFilter(null)}
+                className="rounded-2xl border-slate-200/90 shadow-2xs"
+              />
+              <TripCategoryBreakdown
+                tripId={trip.id}
+                trip={trip}
+                startDate={trip.start_date}
+                endDate={trip.end_date}
+                transactions={transactions}
+                allTrips={allTrips}
+                categories={categories}
+                currency={baseCurrency}
+                className="rounded-2xl border-slate-200/90 shadow-2xs"
+              />
             </>
           )}
         </>
