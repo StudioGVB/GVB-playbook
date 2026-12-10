@@ -180,6 +180,7 @@ export function TripCategoryBreakdown({
                   innerRadius={52}
                   outerRadius={76}
                   paddingAngle={3}
+                  isAnimationActive={false}
                 >
                   {data.rows.map((entry, index) => (
                     <Cell key={`cell-${index}`} fill={entry.color} stroke="transparent" />
