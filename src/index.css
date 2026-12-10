@@ -239,3 +239,10 @@
     @apply text-[hsl(var(--project-personal))];
   }
 }
+
+/* Effortless mobile swipe-to-dismiss for Sonner notifications */
+[data-sonner-toast],
+[data-sonner-toast] * {
+  touch-action: none;
+}
+
