@@ -482,17 +482,46 @@ export default function TravelOverview() {
         </div>
       </div>
 
-      {/* ═══ 1. DYNAMIC HERO SPOTLIGHT ═══ */}
+      {/* ═══ UNSETTLED PAST TRIP BANNER (ONLY ON OVERVIEW) ═══ */}
+      {(() => {
+        const unsettledPast = pastCards.find(c => c.stats.needsSettlement);
+        if (!unsettledPast) return null;
+        return (
+          <div className="rounded-2xl border border-amber-300/90 bg-amber-50/80 dark:bg-amber-950/20 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-7 h-7 rounded-xl bg-amber-500/15 flex items-center justify-center shrink-0">
+                <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+              </div>
+              <p className="text-xs sm:text-sm text-amber-950 dark:text-amber-100">
+                <strong>{unsettledPast.trip.name}</strong> has{' '}
+                <strong>{fmt(unsettledPast.stats.unsettledSpent)} unsettled card spend</strong> ready to deduct from its travel pool.
+              </p>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              className="rounded-xl border-amber-400 bg-white text-amber-900 hover:bg-amber-100 text-xs font-bold h-8 px-3 shrink-0"
+              onClick={() => navigate(`/travel/trips?trip=${unsettledPast.trip.id}`)}
+            >
+              Review &amp; Settle →
+            </Button>
+          </div>
+        );
+      })()}
+
+      {/* ═══ 1. DYNAMIC HERO SPOTLIGHT (ALL UPCOMING TRIPS LINEUP) ═══ */}
       {heroCard ? (() => {
         const isLive = heroCard.status === 'active';
-        const winter = isWinterName(heroCard.trip.name);
+        const allUpcomingLineup = activeCard ? [activeCard, ...upcomingCards] : upcomingCards;
+        const moreCount = Math.max(0, allUpcomingLineup.length - 1);
+        const winter = allUpcomingLineup.some(c => isWinterName(c.trip.name));
         const daysUntil = heroCard.stats.daysUntilTrip;
         const countdownLabel =
           daysUntil === 0
             ? 'DEPARTING TODAY'
             : daysUntil === 1
               ? 'TOMORROW'
-              : `DAYS TO GO`;
+              : `DAYS TO NEXT TRIP`;
 
         return (
           <div
@@ -515,7 +544,7 @@ export default function TravelOverview() {
             <div className="pointer-events-none absolute -bottom-20 -left-16 w-64 h-64 rounded-full bg-[#FF2EB8]/20 blur-3xl" />
 
             <div className="relative z-10 space-y-5">
-              {/* Top row: Eyebrow + Name + Big Countdown */}
+              {/* Top row: Lineup Eyebrow + Headline + Big Countdown */}
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                 <div className="space-y-2 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -532,45 +561,44 @@ export default function TravelOverview() {
                       )}
                       {isLive
                         ? `Live Holiday · Day ${heroCard.stats.dayIndex} of ${heroCard.stats.totalDays}`
-                        : 'Next Adventure'}
+                        : allUpcomingLineup.length > 1
+                          ? `${allUpcomingLineup.length} Trips Lined Up`
+                          : 'Next Adventure'}
                     </span>
-                    {heroCard.goal && (
-                      <span className="rounded-full bg-white/15 backdrop-blur-xs px-2.5 py-0.5 text-[10px] font-semibold text-white/95">
-                        {heroCard.goal.name}
-                      </span>
-                    )}
-                    {heroCard.checklistTotal > 0 && !isLive && (
-                      <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[10px] font-semibold text-white/85 inline-flex items-center gap-1">
-                        <CheckCircle2 className="w-3 h-3 text-emerald-300" />
-                        {heroCard.checklistDone}/{heroCard.checklistTotal} ready
-                      </span>
-                    )}
+                    <span className="rounded-full bg-white/15 backdrop-blur-xs px-2.5 py-0.5 text-[10px] font-semibold text-white/95 tabular-nums">
+                      {kpis.totalDaysAhead} days away ahead
+                    </span>
                   </div>
 
-                  <h2 className="text-2xl sm:text-4xl font-black tracking-tight leading-tight truncate">
-                    {heroCard.trip.name}
+                  <h2 className="text-2xl sm:text-4xl font-black tracking-tight leading-tight">
+                    {isLive ? (
+                      heroCard.trip.name
+                    ) : allUpcomingLineup.length > 1 ? (
+                      <>
+                        {heroCard.trip.name}{' '}
+                        <span className="text-sky-300 font-bold text-lg sm:text-2xl">
+                          + {moreCount} more
+                        </span>
+                      </>
+                    ) : (
+                      heroCard.trip.name
+                    )}
                   </h2>
 
                   <p className="text-xs sm:text-sm text-white/80 flex items-center gap-2 flex-wrap">
                     <span className="inline-flex items-center gap-1.5">
                       <Calendar className="w-3.5 h-3.5 text-sky-300" />
-                      {formatDateSpan(heroCard.trip)}
+                      Next: {formatDateSpan(heroCard.trip)}
                     </span>
                     {heroCard.trip.start_date && heroCard.trip.end_date && (
                       <>
                         <span className="text-white/40">·</span>
                         <span className="font-semibold text-white">
-                          {heroCard.stats.totalDays} day{heroCard.stats.totalDays === 1 ? '' : 's'}
+                          {heroCard.stats.totalDays}d
                         </span>
                       </>
                     )}
                   </p>
-
-                  {heroCard.userNotes && (
-                    <p className="text-xs text-white/70 line-clamp-1 max-w-xl">
-                      {heroCard.userNotes}
-                    </p>
-                  )}
                 </div>
 
                 {/* Right highlight figure */}
@@ -610,33 +638,70 @@ export default function TravelOverview() {
                 </div>
               </div>
 
-              {/* Bottom bar: Funding progress + CTA buttons */}
-              <div className="pt-4 border-t border-white/15 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              {/* All Upcoming Trips Strip inside Hero */}
+              {allUpcomingLineup.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {allUpcomingLineup.map(c => {
+                    const cLive = c.status === 'active';
+                    return (
+                      <button
+                        key={c.trip.id}
+                        type="button"
+                        onClick={() => navigate(`/travel/trips?trip=${c.trip.id}`)}
+                        className="text-left rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 px-3.5 py-2.5 transition-all cursor-pointer flex items-center justify-between gap-2.5"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-bold text-white truncate">
+                              {c.trip.name}
+                            </span>
+                            <span
+                              className={cn(
+                                'rounded-full px-1.5 py-0 text-[9px] font-bold shrink-0 tabular-nums',
+                                cLive
+                                  ? 'bg-emerald-400/25 text-emerald-200'
+                                  : 'bg-white/15 text-sky-200',
+                              )}
+                            >
+                              {cLive
+                                ? `Day ${c.stats.dayIndex}/${c.stats.totalDays}`
+                                : c.status === 'upcoming'
+                                  ? c.stats.daysUntilTrip === 0
+                                    ? 'Today'
+                                    : `in ${c.stats.daysUntilTrip}d`
+                                  : 'TBC'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-white/70 truncate mt-0.5 tabular-nums">
+                            {formatDateSpan(c.trip)}
+                            {c.goal ? ` · ${fmt(c.stats.totalFundedBudget)}` : ' · No pool'}
+                          </p>
+                        </div>
+                        <ArrowRight className="w-3.5 h-3.5 text-white/60 shrink-0" />
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Bottom bar: Combined funding progress across all upcoming trips + CTA */}
+              <div className="pt-3.5 border-t border-white/15 flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="flex-1 min-w-0 space-y-1.5">
-                  {heroCard.goal ? (
+                  {kpis.totalSavedBase > 0 || kpis.totalTargetBase > 0 ? (
                     <>
-                      <div className="flex items-center justify-between text-xs gap-2 flex-wrap">
-                        <span className="font-semibold text-white/95 tabular-nums">
-                          {isLive ? (
-                            <>
-                              {fmt(heroCard.stats.poolRemainingClamped)} left of{' '}
-                              {fmt(heroCard.stats.totalFundedBudget)} pool
-                            </>
-                          ) : heroCard.goalTargetBase > 0 ? (
-                            <>
-                              {fmt(heroCard.stats.totalFundedBudget)} of {fmt(heroCard.goalTargetBase)} funded
-                              <span className="text-emerald-300 font-bold ml-1.5">
-                                ({heroCard.fundedPct}%)
-                              </span>
-                            </>
-                          ) : (
-                            <>{fmt(heroCard.stats.totalFundedBudget)} in travel pool</>
+                      <div className="flex items-center justify-between text-xs gap-2 flex-wrap tabular-nums">
+                        <span className="font-semibold text-white/95">
+                          All upcoming pools: {fmt(kpis.totalSavedBase)}
+                          {kpis.totalTargetBase > 0 && ` of ${fmt(kpis.totalTargetBase)} funded`}
+                          {kpis.totalTargetBase > 0 && (
+                            <span className="text-emerald-300 font-bold ml-1.5">
+                              ({kpis.overallFundedPct}%)
+                            </span>
                           )}
                         </span>
-                        {heroCard.stats.dailyBudgetEven > 0 && (
-                          <span className="text-sky-200 font-bold tabular-nums">
-                            {fmt(isLive ? heroCard.stats.dailyBudgetForToday : heroCard.stats.dailyBudgetEven)}/day
-                            {!isLive && ' on the ground'}
+                        {kpis.totalDaysAhead > 0 && kpis.totalSavedBase > 0 && (
+                          <span className="text-sky-200 font-bold">
+                            ~{fmt(kpis.totalSavedBase / kpis.totalDaysAhead)}/day avg across {kpis.totalDaysAhead}d
                           </span>
                         )}
                       </div>
@@ -644,34 +709,21 @@ export default function TravelOverview() {
                         <div
                           className={cn(
                             'h-full rounded-full transition-all duration-500',
-                            isLive
-                              ? heroCard.stats.overspentAmount > 0
-                                ? 'bg-amber-300'
-                                : 'bg-white'
-                              : heroCard.fundedPct >= 100
-                                ? 'bg-emerald-400'
-                                : 'bg-gradient-to-r from-[#FF2EB8] to-sky-300',
+                            kpis.overallFundedPct >= 100
+                              ? 'bg-emerald-400'
+                              : 'bg-gradient-to-r from-[#FF2EB8] to-sky-300',
                           )}
                           style={{
-                            width: `${Math.min(
-                              100,
-                              Math.max(4, isLive ? heroCard.stats.pctUsed : heroCard.fundedPct),
-                            )}%`,
+                            width: `${Math.min(100, Math.max(4, kpis.overallFundedPct))}%`,
                           }}
                         />
                       </div>
-                      {heroCard.stats.preTripSpent > 0 && !isLive && (
-                        <p className="text-[11px] text-white/70 tabular-nums">
-                          {fmt(heroCard.stats.preTripSpent)} pre-trip booked ·{' '}
-                          <strong className="text-white">{fmt(Math.max(0, heroCard.stats.groundBudget))}</strong> ready for the trip
-                        </p>
-                      )}
                     </>
                   ) : (
                     <div className="flex items-center gap-2 text-xs text-amber-200">
                       <AlertTriangle className="w-4 h-4 shrink-0" />
                       <span>
-                        No Travel Pool linked yet — link a money pool so your daily budget tracks automatically.
+                        Link Travel Pools to your upcoming trips so your combined holiday budget tracks automatically.
                       </span>
                     </div>
                   )}
@@ -698,7 +750,7 @@ export default function TravelOverview() {
                         : 'bg-white text-slate-900 hover:bg-slate-100 shadow-xs',
                     )}
                   >
-                    {heroCard.goal ? 'Open Trip' : 'Link Pool'}
+                    Open {heroCard.trip.name}
                     <ArrowRight className="w-3.5 h-3.5" />
                   </Button>
                 </div>

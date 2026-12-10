@@ -110,15 +110,7 @@ export default function FinanceTravel() {
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
 
   const baseCurrency = finance.settings?.base_currency || 'GBP';
-  const isBaseGbp = baseCurrency === 'GBP';
-  const fxRates = (finance.settings?.fx_rates || {}) as Record<string, number>;
-  const audToGbp = fxRates['AUD_GBP'] || 0.52;
-  const gbpToAud = fxRates['GBP_AUD'] || 1.92;
   const fmt = (n: number) => formatCurrency(n, baseCurrency);
-  const fmtSecondary = (n: number) =>
-    isBaseGbp ? formatCurrency(n * gbpToAud, 'AUD') : formatCurrency(n * audToGbp, 'GBP');
-  const secondaryLabel = isBaseGbp ? 'AUD' : 'GBP';
-  const fxMultiplier = isBaseGbp ? gbpToAud : audToGbp;
 
   const wtMap = useMemo(() => weekTypeMap(), [weekTypeMap]);
   const snapshot = useMemo(() => {
@@ -171,7 +163,7 @@ export default function FinanceTravel() {
     [trips],
   );
 
-  // Precompute summaries for past trips (to surface unsettled past trips immediately)
+  // Precompute summaries for past trips
   const pastTripSummaries = useMemo(() => {
     const map = new Map<string, ReturnType<typeof computeTripPoolStats>>();
     for (const t of pastTrips) {
@@ -197,13 +189,13 @@ export default function FinanceTravel() {
 
   const [showPast, setShowPast] = useState(false);
 
-  // Auto-open past trips section if there are no current trips, an unsettled past trip needs review, or a past trip was deep-linked
+  // Auto-open past trips section if there are no current trips or a past trip was deep-linked
   useEffect(() => {
     const requestedIsPast = Boolean(requestedTripId && pastTrips.some(t => t.id === requestedTripId));
-    if (currentTrips.length === 0 || hasUnsettledPastTrip || requestedIsPast) {
+    if (currentTrips.length === 0 || requestedIsPast) {
       setShowPast(true);
     }
-  }, [currentTrips.length, hasUnsettledPastTrip, requestedTripId, pastTrips]);
+  }, [currentTrips.length, requestedTripId, pastTrips]);
 
   // Honor ?trip= deep link whenever trips load or param changes
   useEffect(() => {
@@ -292,31 +284,6 @@ export default function FinanceTravel() {
           </Button>
         </div>
       </div>
-
-      {/* ═══ UNSETTLED PAST TRIP ALERT ═══ */}
-      {hasUnsettledPastTrip && !isViewingPastTrip && (
-        <div className="rounded-2xl border border-amber-300/90 bg-amber-50/80 dark:bg-amber-950/20 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-7 h-7 rounded-xl bg-amber-500/15 flex items-center justify-center shrink-0">
-              <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-            </div>
-            <p className="text-xs sm:text-sm text-amber-950 dark:text-amber-100">
-              You have a past holiday with <strong>unsettled card spend</strong> ready to deduct from its travel pool.
-            </p>
-          </div>
-          <Button
-            size="sm"
-            variant="outline"
-            className="rounded-xl border-amber-400 bg-white text-amber-900 hover:bg-amber-100 text-xs font-bold h-8 px-3 shrink-0"
-            onClick={() => {
-              const target = pastTrips.find(t => pastTripSummaries.get(t.id)?.needsSettlement);
-              if (target) setActiveTabId(target.id);
-            }}
-          >
-            Review &amp; Settle →
-          </Button>
-        </div>
-      )}
 
       {trips.length === 0 ? (
         <div className="relative overflow-hidden rounded-3xl p-8 sm:p-10 bg-gradient-to-br from-slate-900 via-sky-950 to-indigo-950 text-white text-center space-y-3 shadow-md">
@@ -445,10 +412,7 @@ export default function FinanceTravel() {
                 categories={finance.categories}
                 convertToBase={finance.convertToBase}
                 fmt={fmt}
-                fmtSecondary={fmtSecondary}
-                fxMultiplier={fxMultiplier}
                 baseCurrency={baseCurrency}
-                secondaryLabel={secondaryLabel}
               />
             </div>
           )}
@@ -470,11 +434,6 @@ export default function FinanceTravel() {
               <span className="text-sm font-black tracking-tight text-slate-900 dark:text-foreground">
                 Past Trips ({pastTrips.length})
               </span>
-              {hasUnsettledPastTrip && (
-                <Badge className="bg-amber-100 text-amber-800 border-amber-300 text-[10px] hover:bg-amber-100">
-                  Needs settle
-                </Badge>
-              )}
             </div>
             <span className="text-xs font-semibold text-slate-500 inline-flex items-center gap-1">
               {showPast ? (
@@ -601,10 +560,7 @@ interface TripPanelProps {
   categories: ReturnType<typeof useFinanceData>['categories'];
   convertToBase: (amount: number, currency: string) => number;
   fmt: (n: number) => string;
-  fmtSecondary: (n: number) => string;
-  fxMultiplier: number;
   baseCurrency?: string;
-  secondaryLabel?: string;
 }
 
 function TripPanel({
@@ -621,10 +577,7 @@ function TripPanel({
   categories,
   convertToBase,
   fmt,
-  fmtSecondary,
-  fxMultiplier,
   baseCurrency = 'GBP',
-  secondaryLabel = 'AUD',
 }: TripPanelProps) {
   const [nameDraft, setNameDraft] = useState(trip.name);
   const [editingName, setEditingName] = useState(false);
@@ -983,8 +936,9 @@ function TripPanel({
                     {fmt(poolSpent)}
                   </span>
                   <span className="text-xs text-white/75 tabular-nums hidden sm:inline">
-                    {fmtSecondary(poolSpent)}
-                    {stats.preTripSpent > 0 && ` · ${fmt(stats.preTripSpent)} pre-trip`}
+                    {stats.preTripSpent > 0
+                      ? `${fmt(stats.preTripSpent)} pre-trip · ${fmt(stats.onTripSpent)} away`
+                      : `${fmt(stats.onTripSpent / Math.max(1, tripDays))}/day over ${tripDays}d`}
                   </span>
                 </>
               ) : isActive ? (
@@ -1025,9 +979,9 @@ function TripPanel({
                   </span>
                   <span className="text-xs text-white/75 tabular-nums hidden sm:inline">
                     {linkedGoal
-                      ? `${fmtSecondary(poolRemaining)} left${
-                          baselinePerDay > 0 ? ` · ${fmt(baselinePerDay)}/day away` : ''
-                        }`
+                      ? baselinePerDay > 0
+                        ? `${fmt(baselinePerDay)}/day on the ground`
+                        : `of ${fmt(poolAmount)} funded`
                       : 'Link a pool below to set budget'}
                   </span>
                 </>
@@ -1526,13 +1480,15 @@ function TripPanel({
 
                 <div className="rounded-2xl border border-slate-200/90 bg-white dark:bg-card p-4 shadow-2xs flex flex-col justify-between">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Daily ({secondaryLabel})
+                    Ground Cash
                   </span>
                   <p className="text-2xl font-black tabular-nums text-sky-600 mt-1">
-                    {poolAmount > 0 ? fmtSecondary(baselinePerDay) : '—'}
+                    {poolAmount > 0 ? fmt(Math.max(0, stats.groundBudget)) : '—'}
                   </p>
                   <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
-                    At {fxMultiplier.toFixed(2)} {baseCurrency}→{secondaryLabel}
+                    {stats.preTripSpent > 0
+                      ? `After ${fmt(stats.preTripSpent)} pre-trip`
+                      : 'Ready to spend away'}
                   </p>
                 </div>
 
