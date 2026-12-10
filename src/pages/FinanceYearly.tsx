@@ -1433,17 +1433,17 @@ export default function FinanceYearly() {
                           <div className="space-y-1.5 pt-1 text-slate-300">
                             <div className="flex justify-between items-center">
                               <span className="flex items-center gap-1.5">
-                                <span className="w-2.5 h-2.5 rounded-full bg-slate-500 inline-block" />
+                                <span className="w-2.5 h-2.5 rounded-full bg-[#991B1B] inline-block" />
                                 Fixed Bills:
                               </span>
-                              <span className="font-semibold text-slate-100">{fmt(item.fixed)}</span>
+                              <span className="font-semibold text-red-300">{fmt(item.fixed)}</span>
                             </div>
                             <div className="flex justify-between items-center">
                               <span className="flex items-center gap-1.5">
-                                <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" />
+                                <span className="w-2.5 h-2.5 rounded-full bg-[#FF2EB8] inline-block" />
                                 Variable Living (Ess + Fun):
                               </span>
-                              <span className="font-semibold text-amber-300">{fmt(item.variable)}</span>
+                              <span className="font-semibold text-[#FF7AD1]">{fmt(item.variable)}</span>
                             </div>
 
                             {/* Pot Goals Sub-List */}
@@ -1496,11 +1496,11 @@ export default function FinanceYearly() {
                       <div className="flex flex-wrap items-center justify-between gap-y-2 gap-x-4 text-xs text-slate-600 mb-4 px-1">
                         <div className="flex flex-wrap items-center gap-4">
                           <div className="flex items-center gap-1.5">
-                            <span className="w-2.5 h-2.5 rounded-full bg-slate-600 inline-block" />
+                            <span className="w-2.5 h-2.5 rounded-full bg-[#991B1B] inline-block" />
                             <span className="font-medium text-slate-700">Fixed Bills</span>
                           </div>
                           <div className="flex items-center gap-1.5">
-                            <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" />
+                            <span className="w-2.5 h-2.5 rounded-full bg-[#FF2EB8] inline-block" />
                             <span className="font-medium text-slate-700">Variable Living</span>
                           </div>
                           <div className="flex items-center gap-1.5">
@@ -1520,10 +1520,10 @@ export default function FinanceYearly() {
                   <ReferenceLine x={format(now, 'MMM')} stroke="#8b5cf6" strokeDasharray="3 3" label={{ value: 'TODAY', position: 'top', fill: '#8b5cf6', fontSize: 10, fontWeight: 700 }} />
 
                   {/* 1. Fixed Bills (Base of Stack) */}
-                  <Bar dataKey="fixed" stackId="allocations" name="Fixed Bills" legendType="none" fill="#475569" radius={[0, 0, 0, 0]} />
+                  <Bar dataKey="fixed" stackId="allocations" name="Fixed Bills" legendType="none" fill="#991B1B" radius={[0, 0, 0, 0]} />
 
                   {/* 2. Variable Living (Middle of Stack) */}
-                  <Bar dataKey="variable" stackId="allocations" name="Variable Living" legendType="none" fill="#f59e0b" radius={[0, 0, 0, 0]} />
+                  <Bar dataKey="variable" stackId="allocations" name="Variable Living" legendType="none" fill="#FF2EB8" radius={[0, 0, 0, 0]} />
 
                   {/* 3. Emergency Fund (10% Gamma) */}
                   <Bar dataKey="emergency" stackId="allocations" name="Emergency Fund (10% Gamma)" legendType="none" fill="#10b981" radius={potSchedule.activeGoalMetas.length === 0 ? [4, 4, 0, 0] : [0, 0, 0, 0]} />
@@ -1601,17 +1601,17 @@ export default function FinanceYearly() {
                           <div className="space-y-1.5 pt-1 text-slate-300">
                             <div className="flex justify-between items-center">
                               <span className="flex items-center gap-1.5">
-                                <span className="w-2.5 h-2.5 rounded-full bg-slate-600 inline-block" />
+                                <span className="w-2.5 h-2.5 rounded-full bg-[#991B1B] inline-block" />
                                 Fixed Bills:
                               </span>
-                              <span className="font-semibold text-slate-100">{fmt(item.fixed || 0)}</span>
+                              <span className="font-semibold text-red-300">{fmt(item.fixed || 0)}</span>
                             </div>
                             <div className="flex justify-between items-center">
                               <span className="flex items-center gap-1.5">
-                                <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" />
+                                <span className="w-2.5 h-2.5 rounded-full bg-[#FF2EB8] inline-block" />
                                 Variable Essentials:
                               </span>
-                              <span className="font-semibold text-amber-300">{fmt(item.essential || 0)}</span>
+                              <span className="font-semibold text-[#FF7AD1]">{fmt(item.essential || 0)}</span>
                             </div>
                             <div className="flex justify-between items-center">
                               <span className="flex items-center gap-1.5">
@@ -1622,10 +1622,10 @@ export default function FinanceYearly() {
                             </div>
                             <div className="flex justify-between items-center">
                               <span className="flex items-center gap-1.5">
-                                <span className="w-2.5 h-2.5 rounded-full bg-pink-500 inline-block" />
+                                <span className="w-2.5 h-2.5 rounded-full bg-[#FF7AD1] inline-block" />
                                 {item.isFuture ? 'Leftover Fun Money:' : 'Fun Spend:'}
                               </span>
-                              <span className="font-semibold text-pink-300">{fmt(item.fun || 0)}</span>
+                              <span className="font-semibold text-pink-200">{fmt(item.fun || 0)}</span>
                             </div>
                           </div>
 
@@ -1650,10 +1650,10 @@ export default function FinanceYearly() {
                   <Legend verticalAlign="top" height={36} iconType="circle" />
                   <ReferenceLine x={format(now, 'MMM')} stroke="#8b5cf6" strokeDasharray="3 3" />
                   <Bar dataKey="income" name="Monthly Income" fill="#10b981" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="fixed" stackId="outflow" name="Fixed Bills" fill="#475569" radius={[0, 0, 0, 0]} />
-                  <Bar dataKey="essential" stackId="outflow" name="Variable Essentials" fill="#f59e0b" radius={[0, 0, 0, 0]} />
+                  <Bar dataKey="fixed" stackId="outflow" name="Fixed Bills" fill="#991B1B" radius={[0, 0, 0, 0]} />
+                  <Bar dataKey="essential" stackId="outflow" name="Variable Essentials" fill="#FF2EB8" radius={[0, 0, 0, 0]} />
                   <Bar dataKey="totalPots" stackId="outflow" name="Saving Pots" fill="#8b5cf6" radius={[0, 0, 0, 0]} />
-                  <Bar dataKey="fun" stackId="outflow" name="Leftover Fun Spend" fill="#ec4899" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="fun" stackId="outflow" name="Leftover Fun Spend" fill="#FF7AD1" radius={[4, 4, 0, 0]} />
                 </BarChart>
               )}
             </ResponsiveContainer>
@@ -1711,12 +1711,12 @@ export default function FinanceYearly() {
                     return (
                       <>
                         <div
-                          className="h-full bg-slate-600 transition-all"
+                          className="h-full bg-[#991B1B] transition-all"
                           style={{ width: `${(activeSpotlightMonth.fixed / maxDenominator) * 100}%` }}
                           title={`Fixed Bills: ${fmt(activeSpotlightMonth.fixed)}`}
                         />
                         <div
-                          className="h-full bg-amber-500 transition-all"
+                          className="h-full bg-[#FF2EB8] transition-all"
                           style={{ width: `${(activeSpotlightMonth.variable / maxDenominator) * 100}%` }}
                           title={`Variable Living: ${fmt(activeSpotlightMonth.variable)}`}
                         />
@@ -1730,8 +1730,8 @@ export default function FinanceYearly() {
                   })()}
                 </div>
                 <div className="flex items-center gap-4 text-[11px] text-slate-500 pt-1 flex-wrap">
-                  <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-slate-600" /> Fixed Bills: <strong>{fmt(activeSpotlightMonth.fixed)}</strong></span>
-                  <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-amber-500" /> Variable Living: <strong>{fmt(activeSpotlightMonth.variable)}</strong></span>
+                  <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-[#991B1B]" /> Fixed Bills: <strong>{fmt(activeSpotlightMonth.fixed)}</strong></span>
+                  <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-[#FF2EB8]" /> Variable Living: <strong>{fmt(activeSpotlightMonth.variable)}</strong></span>
                   <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-blue-500" /> Saving Pots: <strong>{fmt(activeSpotlightMonth.totalPots)}</strong></span>
                   <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-emerald-500" /> Headroom: <strong>{fmt(Math.max(0, activeSpotlightMonth.surplusHeadroom))}</strong></span>
                 </div>
@@ -1828,11 +1828,11 @@ export default function FinanceYearly() {
               </div>
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
                 <span className="text-[11px] font-medium text-slate-500 block">Fixed Bills</span>
-                <span className="text-base font-display font-bold text-slate-900">{fmt(past6Stats.avgFixed)}</span>
+                <span className="text-base font-display font-bold text-[#991B1B]">{fmt(past6Stats.avgFixed)}</span>
               </div>
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
                 <span className="text-[11px] font-medium text-slate-500 block">Variable Living</span>
-                <span className="text-base font-display font-bold text-amber-600">{fmt(past6Stats.avgVariable)}</span>
+                <span className="text-base font-display font-bold text-[#FF2EB8]">{fmt(past6Stats.avgVariable)}</span>
               </div>
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
                 <span className="text-[11px] font-medium text-slate-500 block">Pots Saved</span>
