@@ -356,10 +356,14 @@ serve(async (req) => {
           if (match) {
             matchedExistingIds.add(match.id)
             duplicateCount++
+            const mergedMatchRaw = {
+              ...(match.raw && typeof match.raw === 'object' ? match.raw : {}),
+              ...(row.raw && typeof row.raw === 'object' ? row.raw : {}),
+            }
             await supabase.from('finance_transactions').update({
               external_transaction_id: row.external_transaction_id,
               transaction_fingerprint: row.transaction_fingerprint,
-              raw: row.raw,
+              raw: mergedMatchRaw,
             }).eq('id', match.id)
             continue
           }

@@ -450,11 +450,15 @@ serve(async (req) => {
 
         if (match) {
           matchedExistingIds.add(match.id)
-          // Link existing transaction to this external ID and fingerprint
+          // Link existing transaction to this external ID and fingerprint while preserving user raw metadata
+          const mergedMatchRaw = {
+            ...(match.raw && typeof match.raw === 'object' ? match.raw : {}),
+            ...(row.raw && typeof row.raw === 'object' ? row.raw : {}),
+          }
           await supabase.from('finance_transactions').update({
             external_transaction_id: row.external_transaction_id,
             transaction_fingerprint: row.transaction_fingerprint,
-            raw: row.raw,
+            raw: mergedMatchRaw,
           }).eq('id', match.id)
         } else {
           dedupedNewTransactions.set(row.transaction_fingerprint, row)

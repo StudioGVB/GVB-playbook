@@ -504,6 +504,8 @@ serve(async (req) => {
           .select('account_id, external_transaction_id, category_id, is_transfer, is_fixed, goal_id, is_refund, matched_transaction_id, raw')
           .eq('user_id', userId)
           .in('account_id', dbAccountIds)
+          .order('posted_at', { ascending: false })
+          .limit(5000)
       : { data: [] }
 
     const existingMap = new Map<string, any>()

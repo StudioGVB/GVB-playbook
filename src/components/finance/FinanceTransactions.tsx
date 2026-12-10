@@ -557,12 +557,16 @@ export default function FinanceTransactions({ finance, initialAccountFilter, fix
 
     if (!targetMonthKey || targetMonthKey === postedMonthKey) {
       delete existingRaw.budget_month;
-      await updateTransaction(tx.id, { raw: existingRaw } as any);
-      toast.success(`📅 Reset to posted month (${formatBudgetMonthLabel(postedMonthKey)})`);
+      const ok = await updateTransaction(tx.id, { raw: existingRaw } as any);
+      if (ok) {
+        toast.success(`📅 Reset to posted month (${formatBudgetMonthLabel(postedMonthKey)})`);
+      }
     } else {
       existingRaw.budget_month = targetMonthKey;
-      await updateTransaction(tx.id, { raw: existingRaw } as any);
-      toast.success(`📅 Now counts in ${formatBudgetMonthLabel(targetMonthKey)} (removed from ${formatBudgetMonthLabel(postedMonthKey)})`);
+      const ok = await updateTransaction(tx.id, { raw: existingRaw } as any);
+      if (ok) {
+        toast.success(`📅 Now counts in ${formatBudgetMonthLabel(targetMonthKey)} (removed from ${formatBudgetMonthLabel(postedMonthKey)})`);
+      }
     }
   }, [updateTransaction]);
 

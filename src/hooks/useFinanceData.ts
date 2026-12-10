@@ -432,6 +432,50 @@ export function useFinanceDataState() {
         const mirrorDeleteIds: string[] = [];
 
         const allRawTxs = (txRes.data || []) as any[];
+
+        // Restore durable budget_month overrides from finance_settings.bank_tokens.tx_budget_months
+        // so deployed bank-sync edge functions / crons can NEVER wipe manual budget month shifts (e.g. early rent).
+        let savedBudgetMonths: Record<string, string> = {};
+        const dbBudgetMonths = settingsData?.bank_tokens?.tx_budget_months;
+        if (dbBudgetMonths && typeof dbBudgetMonths === 'object') {
+          savedBudgetMonths = { ...dbBudgetMonths };
+          try {
+            localStorage.setItem('gvb_tx_budget_months', JSON.stringify(savedBudgetMonths));
+          } catch {}
+        } else {
+          try {
+            const localStr = localStorage.getItem('gvb_tx_budget_months');
+            if (localStr) {
+              const parsed = JSON.parse(localStr);
+              if (parsed && typeof parsed === 'object') savedBudgetMonths = parsed;
+            }
+          } catch {}
+        }
+
+        for (const t of allRawTxs) {
+          let rawObj: Record<string, any> = {};
+          if (typeof t.raw === 'object' && t.raw !== null) {
+            rawObj = { ...t.raw };
+          } else if (typeof t.raw === 'string') {
+            try {
+              const parsed = JSON.parse(t.raw);
+              if (parsed && typeof parsed === 'object') rawObj = { ...parsed };
+            } catch {}
+          }
+          const savedMonth =
+            savedBudgetMonths[t.id] ||
+            (t.external_transaction_id ? savedBudgetMonths[`ext:${t.external_transaction_id}`] : undefined);
+          if (typeof savedMonth === 'string' && /^\d{4}-\d{2}$/.test(savedMonth) && rawObj.budget_month !== savedMonth) {
+            const healedRaw = { ...rawObj, budget_month: savedMonth };
+            t.raw = healedRaw;
+            supabase
+              .from('finance_transactions')
+              .update({ raw: healedRaw } as any)
+              .eq('id', t.id)
+              .then(() => {}, console.error);
+          }
+        }
+
         const excludedAccounts = accountsData.filter(a => Boolean(a.exclude_from_totals));
         const activeTxs = allRawTxs.filter(t => !excludedAccountIds.has(t.account_id));
         const excludedTxs = allRawTxs.filter(t => excludedAccountIds.has(t.account_id));
@@ -1070,6 +1114,85 @@ export function useFinanceDataState() {
     return;
   }, []);
 
+  const USER_RAW_META_KEYS = [
+    'budget_month',
+    'exclude_from_trip',
+    'payback_meta',
+    'split_meta',
+    'paycheck_allocated',
+    'paycheck_allocation_breakdown',
+  ] as const;
+
+  const snapshotUserRawMeta = useCallback(async (): Promise<Map<string, Record<string, any>>> => {
+    const snap = new Map<string, Record<string, any>>();
+    if (!user) return snap;
+    try {
+      const { data } = await supabase
+        .from('finance_transactions')
+        .select('id, raw')
+        .eq('user_id', user.id)
+        .not('raw', 'is', null)
+        .order('posted_at', { ascending: false })
+        .limit(2000);
+      for (const row of (data as any[]) || []) {
+        let rawObj: any = row.raw;
+        if (typeof rawObj === 'string') {
+          try { rawObj = JSON.parse(rawObj); } catch { rawObj = null; }
+        }
+        if (!rawObj || typeof rawObj !== 'object') continue;
+        const preserved: Record<string, any> = {};
+        for (const k of USER_RAW_META_KEYS) {
+          if (rawObj[k] !== undefined) preserved[k] = rawObj[k];
+        }
+        if (Object.keys(preserved).length > 0) {
+          snap.set(row.id, preserved);
+        }
+      }
+    } catch {}
+    return snap;
+  }, [user]);
+
+  const restoreUserRawMeta = useCallback(async (snap: Map<string, Record<string, any>>) => {
+    if (!user || snap.size === 0) return;
+    try {
+      const ids = Array.from(snap.keys());
+      const { data } = await supabase
+        .from('finance_transactions')
+        .select('id, raw')
+        .eq('user_id', user.id)
+        .in('id', ids);
+      const restoreOps: PromiseLike<any>[] = [];
+      for (const row of (data as any[]) || []) {
+        const preserved = snap.get(row.id);
+        if (!preserved) continue;
+        let currentRaw: Record<string, any> = {};
+        if (typeof row.raw === 'object' && row.raw !== null) {
+          currentRaw = { ...row.raw };
+        } else if (typeof row.raw === 'string') {
+          try { currentRaw = JSON.parse(row.raw) || {}; } catch {}
+        }
+        let needsRestore = false;
+        for (const [k, v] of Object.entries(preserved)) {
+          if (currentRaw[k] === undefined) {
+            currentRaw[k] = v;
+            needsRestore = true;
+          }
+        }
+        if (needsRestore) {
+          restoreOps.push(
+            supabase
+              .from('finance_transactions')
+              .update({ raw: currentRaw } as any)
+              .eq('id', row.id)
+          );
+        }
+      }
+      if (restoreOps.length > 0) {
+        await Promise.allSettled(restoreOps);
+      }
+    } catch {}
+  }, [user]);
+
   const autoSyncRef = useRef(false);
   useEffect(() => {
     if (!user || autoSyncRef.current) return;
@@ -1083,6 +1206,7 @@ export function useFinanceDataState() {
           'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json',
         };
+        const rawSnap = await snapshotUserRawMeta();
         await prepareUpTransactionsForSync();
         const wiseToken = localStorage.getItem('gvb_wise_api_token') || undefined;
         await Promise.allSettled([
@@ -1090,6 +1214,7 @@ export function useFinanceDataState() {
           fetch(`${SUPABASE_URL}/functions/v1/up-sync`, { method: 'POST', headers, body: JSON.stringify({}) }),
           fetch(`${SUPABASE_URL}/functions/v1/wise-sync`, { method: 'POST', headers, body: JSON.stringify({ token: wiseToken }) }),
         ]);
+        await restoreUserRawMeta(rawSnap);
         await prepareUpTransactionsForSync();
         await fetch(`${SUPABASE_URL}/functions/v1/finance-categorize`, { method: 'POST', headers, body: JSON.stringify({}) });
         await fetchAll();
@@ -1098,7 +1223,7 @@ export function useFinanceDataState() {
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, fetchAll, prepareUpTransactionsForSync]);
+  }, [user, fetchAll, prepareUpTransactionsForSync, snapshotUserRawMeta, restoreUserRawMeta]);
 
   // -- Mutations --
   const addAccount = async (acc: { account_name: string; currency: string; provider?: string; balance?: number }) => {
@@ -1250,6 +1375,81 @@ export function useFinanceDataState() {
       toast.error('Update failed: ' + error.message);
       return false;
     }
+
+    // Durably mirror budget_month overrides in finance_settings.bank_tokens.tx_budget_months (+ localStorage)
+    // so deployed bank-sync edge functions or overnight crons can never revert manual month shifts.
+    if (user && updates.raw !== undefined) {
+      try {
+        let nextRawObj: Record<string, any> = {};
+        if (typeof updates.raw === 'object' && updates.raw !== null) {
+          nextRawObj = updates.raw as Record<string, any>;
+        } else if (typeof updates.raw === 'string') {
+          try { nextRawObj = JSON.parse(updates.raw) || {}; } catch {}
+        }
+        const nextBudgetMonth =
+          typeof nextRawObj.budget_month === 'string' && /^\d{4}-\d{2}$/.test(nextRawObj.budget_month.trim())
+            ? nextRawObj.budget_month.trim()
+            : null;
+        const matchedTx = transactions.find(t => t.id === id);
+        const extKey = matchedTx?.external_transaction_id ? `ext:${matchedTx.external_transaction_id}` : null;
+
+        const { data: settingsRow } = await supabase
+          .from('finance_settings')
+          .select('id, bank_tokens')
+          .eq('user_id', user.id)
+          .maybeSingle();
+
+        const currentTokens =
+          (settingsRow as any)?.bank_tokens && typeof (settingsRow as any).bank_tokens === 'object'
+            ? { ...(settingsRow as any).bank_tokens }
+            : {};
+        const currentMap: Record<string, string> =
+          currentTokens.tx_budget_months && typeof currentTokens.tx_budget_months === 'object'
+            ? { ...currentTokens.tx_budget_months }
+            : {};
+
+        let mapChanged = false;
+        if (nextBudgetMonth) {
+          if (currentMap[id] !== nextBudgetMonth) {
+            currentMap[id] = nextBudgetMonth;
+            mapChanged = true;
+          }
+          if (extKey && currentMap[extKey] !== nextBudgetMonth) {
+            currentMap[extKey] = nextBudgetMonth;
+            mapChanged = true;
+          }
+        } else {
+          if (id in currentMap) {
+            delete currentMap[id];
+            mapChanged = true;
+          }
+          if (extKey && extKey in currentMap) {
+            delete currentMap[extKey];
+            mapChanged = true;
+          }
+        }
+
+        if (mapChanged) {
+          currentTokens.tx_budget_months = currentMap;
+          try {
+            localStorage.setItem('gvb_tx_budget_months', JSON.stringify(currentMap));
+          } catch {}
+          if ((settingsRow as any)?.id) {
+            await supabase
+              .from('finance_settings')
+              .update({ bank_tokens: currentTokens } as any)
+              .eq('id', (settingsRow as any).id);
+          } else {
+            await supabase
+              .from('finance_settings')
+              .upsert({ user_id: user.id, bank_tokens: currentTokens } as any, { onConflict: 'user_id' });
+          }
+        }
+      } catch (e) {
+        console.warn('[budget-month] Failed to mirror durable override:', e);
+      }
+    }
+
     await fetchAll();
     return true;
   };
@@ -1581,6 +1781,7 @@ export function useFinanceDataState() {
         return;
       }
 
+      const rawSnap = await snapshotUserRawMeta();
       await prepareUpTransactionsForSync();
 
       const response = await fetch(`${SUPABASE_URL}/functions/v1/up-sync`, {
@@ -1598,6 +1799,7 @@ export function useFinanceDataState() {
         return;
       }
 
+      await restoreUserRawMeta(rawSnap);
       await prepareUpTransactionsForSync();
 
       toast.success(`Synced ${data.accountsSynced} accounts, ${data.transactionsImported} transactions`);
@@ -1687,6 +1889,7 @@ export function useFinanceDataState() {
         return;
       }
 
+      const rawSnap = await snapshotUserRawMeta();
       const activeToken = token || localStorage.getItem('gvb_wise_api_token') || undefined;
 
       const response = await fetch(`${SUPABASE_URL}/functions/v1/wise-sync`, {
@@ -1706,6 +1909,8 @@ export function useFinanceDataState() {
         }
         return;
       }
+
+      await restoreUserRawMeta(rawSnap);
 
       if (activeToken) {
         localStorage.setItem('gvb_wise_api_token', activeToken);
