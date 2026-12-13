@@ -94,8 +94,21 @@ export function useAppDataState() {
   }, [user]);
 
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+    if (!user) {
+      fetchData();
+      return;
+    }
+    const path = typeof window !== 'undefined' ? window.location.pathname : '/';
+    const isFinanceOrHome = path === '/' || path.startsWith('/finance') || path.startsWith('/travel');
+    if (!isFinanceOrHome) {
+      fetchData();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      fetchData();
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [user, fetchData]);
 
   // Project operations
   const addProject = async (project: Omit<TablesInsert<'projects'>, 'user_id'>) => {

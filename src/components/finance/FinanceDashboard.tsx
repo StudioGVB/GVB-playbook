@@ -75,23 +75,28 @@ export function FinanceDashboard() {
   };
 
   useEffect(() => {
-    async function checkStatuses() {
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
       try {
         const [up, wise, monzo] = await Promise.all([
           finance.checkUpStatus ? finance.checkUpStatus() : Promise.resolve({ connected: false }),
           finance.checkWiseStatus ? finance.checkWiseStatus() : Promise.resolve({ connected: false }),
           finance.checkMonzoStatus ? finance.checkMonzoStatus() : Promise.resolve({ connected: false }),
         ]);
+        if (cancelled) return;
         setUpStatus(up || null);
         setWiseStatus(wise || null);
         setMonzoStatus(monzo || null);
       } catch (err) {
         console.error('Error checking bank statuses:', err);
       } finally {
-        setLoadingStatus(false);
+        if (!cancelled) setLoadingStatus(false);
       }
-    }
-    checkStatuses();
+    }, 1200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, []);
 
   const snapshot = useMemo(() => {
@@ -127,8 +132,10 @@ export function FinanceDashboard() {
   const baseCurrency = finance.settings?.base_currency || 'GBP';
   const fmt = (n: number) => formatCurrency(n, baseCurrency);
 
+  const shouldComputeMondayReview = new Date().getDay() === 1 || showMondayPreview;
+
   const lastWeekSnapshot = useMemo(() => {
-    if (!assumptions || finance.loading) return null;
+    if (!shouldComputeMondayReview || !assumptions || finance.loading) return null;
     const prevWeekStart = startOfWeek(addWeeks(new Date(), -1), { weekStartsOn: 1 });
     const prevWeekKey = format(prevWeekStart, 'yyyy-MM-dd');
     const prevWeekBoost = boosts
@@ -149,6 +156,7 @@ export function FinanceDashboard() {
       prevWeekStart
     );
   }, [
+    shouldComputeMondayReview,
     assumptions,
     finance.loading,
     finance.accounts,
@@ -510,14 +518,16 @@ export function FinanceDashboard() {
       </div>
 
       {/* ═══ MONDAY WEEKLY REVIEW CARD ═══ */}
-      <MondayWeeklyReviewCard
-        finance={finance}
-        assumptions={assumptions}
-        trips={trips}
-        snapshot={lastWeekSnapshot}
-        forceShow={showMondayPreview}
-        syncingBanks={syncingBanks}
-      />
+      {shouldComputeMondayReview && (
+        <MondayWeeklyReviewCard
+          finance={finance}
+          assumptions={assumptions}
+          trips={trips}
+          snapshot={lastWeekSnapshot}
+          forceShow={showMondayPreview}
+          syncingBanks={syncingBanks}
+        />
+      )}
 
       {/* ═══ ROW 1: 4 COMPACT SINGLE-NUMBER WIDGETS ═══ */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">

@@ -240,30 +240,52 @@ export function isDuplicatePair(a: any, b: any): { isDuplicate: boolean; keeper:
   return { isDuplicate: true, keeper: earlier, duplicate: later };
 }
 
+const dedupCache = new WeakMap<readonly any[], DeduplicationResult<any>>();
+
 export function deduplicateTransactions<T extends Record<string, any>>(transactions: T[]): DeduplicationResult<T> {
+  if (!transactions || transactions.length === 0) {
+    return { cleaned: [], duplicatesToDelete: [], categoryTransfers: {}, externalIdTransfers: {} };
+  }
+  const cached = dedupCache.get(transactions);
+  if (cached) {
+    return cached as DeduplicationResult<T>;
+  }
+
   const duplicateIdSet = new Set<string>();
   const duplicatesToDelete: string[] = [];
   const categoryTransfers: Record<string, string> = {};
   const externalIdTransfers: Record<string, string> = {};
 
+  // Pre-parse UK local dates ONCE per transaction (avoids tens of thousands of Intl.DateTimeFormat calls)
+  const parsedDateById = new Map<string, Date>();
+  const parsedMsById = new Map<string, number>();
+  for (const t of transactions) {
+    const d = parseUkDate(t.posted_at);
+    parsedDateById.set(t.id, d);
+    parsedMsById.set(t.id, d.getTime());
+  }
+
   // Sort by date ascending so we process earlier transactions first
   const sorted = [...transactions].sort((a, b) => {
-    const da = parseUkDate(a.posted_at).getTime();
-    const db = parseUkDate(b.posted_at).getTime();
-    return da - db;
+    return (parsedMsById.get(a.id) ?? 0) - (parsedMsById.get(b.id) ?? 0);
   });
 
   for (let i = 0; i < sorted.length; i++) {
     const a = sorted[i];
     if (duplicateIdSet.has(a.id)) continue;
+    const dateA = parsedDateById.get(a.id)!;
+    const msA = parsedMsById.get(a.id) ?? 0;
 
     for (let j = i + 1; j < sorted.length; j++) {
       const b = sorted[j];
       if (duplicateIdSet.has(b.id)) continue;
 
-      // Quick date difference check - if difference > 5 days, break (since sorted)
-      const dateA = parseUkDate(a.posted_at);
-      const dateB = parseUkDate(b.posted_at);
+      // Fast ms upper-bound exit (> 6 days = definitely > 5 calendar days), then exact calendar-day check
+      const msB = parsedMsById.get(b.id) ?? 0;
+      if (msB - msA > 6 * 86400000) {
+        break;
+      }
+      const dateB = parsedDateById.get(b.id)!;
       if (differenceInCalendarDays(dateB, dateA) > 5) {
         break;
       }
@@ -320,12 +342,14 @@ export function deduplicateTransactions<T extends Record<string, any>>(transacti
   const rawCleaned = transactions.filter(t => !duplicateIdSet.has(t.id));
   const cleaned = applyPairedPaybackNetting(rawCleaned);
 
-  return {
+  const result: DeduplicationResult<T> = {
     cleaned,
     duplicatesToDelete,
     categoryTransfers,
     externalIdTransfers,
   };
+  dedupCache.set(transactions, result);
+  return result;
 }
 
 /**

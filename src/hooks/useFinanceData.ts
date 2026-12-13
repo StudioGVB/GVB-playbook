@@ -476,6 +476,12 @@ export function useFinanceDataState() {
           }
         }
 
+        const catByIdEarly = new Map<string, any>((catRes.data || []).map((c: any) => [c.id, c]));
+        const txTimeById = new Map<string, number>();
+        for (const tx of allRawTxs) {
+          txTimeById.set(tx.id, new Date(tx.posted_at).getTime());
+        }
+
         const excludedAccounts = accountsData.filter(a => Boolean(a.exclude_from_totals));
         const activeTxs = allRawTxs.filter(t => !excludedAccountIds.has(t.account_id));
         const excludedTxs = allRawTxs.filter(t => excludedAccountIds.has(t.account_id));
@@ -484,6 +490,77 @@ export function useFinanceDataState() {
         const excludedAccountNames = excludedAccounts
           .map(a => (a.account_name || '').toLowerCase().trim())
           .filter(n => n.length >= 4);
+
+        // O(1) bucket indexes for excluded & active counterpart lookups (eliminates O(N^2) freeze on boot)
+        const excludedByGroup = new Map<string, any[]>();
+        const excludedByCents = new Map<number, any[]>();
+        for (const ex of excludedTxs) {
+          if (ex.transfer_group_id) {
+            const arr = excludedByGroup.get(ex.transfer_group_id);
+            if (arr) arr.push(ex); else excludedByGroup.set(ex.transfer_group_id, [ex]);
+          }
+          const cents = Math.round(Math.abs(Number(ex.amount) || 0) * 100);
+          const cArr = excludedByCents.get(cents);
+          if (cArr) cArr.push(ex); else excludedByCents.set(cents, [ex]);
+        }
+
+        const activeByGroup = new Map<string, any[]>();
+        const activeByCents = new Map<number, any[]>();
+        for (const a of activeTxs) {
+          if (a.transfer_group_id) {
+            const arr = activeByGroup.get(a.transfer_group_id);
+            if (arr) arr.push(a); else activeByGroup.set(a.transfer_group_id, [a]);
+          }
+          const cents = Math.round(Math.abs(Number(a.amount) || 0) * 100);
+          const cArr = activeByCents.get(cents);
+          if (cArr) cArr.push(a); else activeByCents.set(cents, [a]);
+        }
+
+        const findExcludedCounterpart = (t: any, numAmt: number, txTs: number) => {
+          if (excludedTxs.length === 0) return undefined;
+          if (t.transfer_group_id) {
+            const byG = excludedByGroup.get(t.transfer_group_id);
+            if (byG && byG.length > 0) return byG[0];
+          }
+          const cents = Math.round(Math.abs(numAmt) * 100);
+          for (let d = -1; d <= 1; d++) {
+            const bucket = excludedByCents.get(cents + d);
+            if (!bucket) continue;
+            for (const ex of bucket) {
+              if (
+                Math.abs(Math.abs(Number(ex.amount) || 0) - Math.abs(numAmt)) < 0.01 &&
+                Math.abs((txTimeById.get(ex.id) ?? 0) - txTs) <= 2 * 86400000
+              ) {
+                return ex;
+              }
+            }
+          }
+          return undefined;
+        };
+
+        const checkHasActiveCounterpart = (t: any, numAmt: number, txTs: number): boolean => {
+          if (t.transfer_group_id) {
+            const byG = activeByGroup.get(t.transfer_group_id);
+            if (byG && byG.some(o => o.id !== t.id && o.account_id !== t.account_id)) return true;
+          }
+          const cents = Math.round(Math.abs(numAmt) * 100);
+          for (let d = -1; d <= 1; d++) {
+            const bucket = activeByCents.get(cents + d);
+            if (!bucket) continue;
+            for (const other of bucket) {
+              if (
+                other.id !== t.id &&
+                other.account_id !== t.account_id &&
+                (Number(other.amount) > 0) !== (numAmt > 0) &&
+                Math.abs(Math.abs(Number(other.amount) || 0) - Math.abs(numAmt)) < 0.01 &&
+                Math.abs((txTimeById.get(other.id) ?? 0) - txTs) <= 3 * 86400000
+              ) {
+                return true;
+              }
+            }
+          }
+          return false;
+        };
 
         const enriched = activeTxs
           .filter(t => {
@@ -506,42 +583,39 @@ export function useFinanceDataState() {
             const msg = (t.raw?.message || '').toLowerCase();
             const fullDesc = `${desc} ${merch} ${msg} ${tags.join(' ')}`;
             const numAmt = Number(t.amount) || 0;
+            const txTs = txTimeById.get(t.id) ?? 0;
             const acc = t.account_id ? accountById.get(t.account_id) : undefined;
             const txCurrency = (acc?.provider === 'up' ? 'AUD' : (t.currency || acc?.currency || baseCurrency)).toUpperCase();
             const isMonzoAccount = acc?.provider === 'monzo' || (acc?.account_name || '').toLowerCase().includes('monzo');
             const isWiseAccount = acc?.provider === 'wise' || (acc?.account_name || '').toLowerCase().includes('wise');
-            const txCat = t.category_id ? (catRes.data || []).find((c: any) => c.id === t.category_id) : undefined;
+            const txCat = t.category_id ? catByIdEarly.get(t.category_id) : undefined;
             const isIncomeCat = txCat?.type === 'income';
-            const rawJsonStr = JSON.stringify(t.raw || '').toLowerCase();
+            let cachedRawLower: string | null = null;
+            const getRawLower = () => {
+              if (cachedRawLower === null) {
+                cachedRawLower = t.raw ? JSON.stringify(t.raw).toLowerCase() : '';
+              }
+              return cachedRawLower;
+            };
             const hasKiriName =
               fullDesc.includes('kiri') ||
               fullDesc.includes('smyth') ||
-              rawJsonStr.includes('kiri') ||
-              rawJsonStr.includes('smyth');
+              ((numAmt > 0 || isWiseAccount || (isMonzoAccount && Math.abs(Math.abs(numAmt) - 5) < 0.01)) &&
+                (getRawLower().includes('kiri') || getRawLower().includes('smyth')));
 
             // Dynamic rule for ALL accounts:
             // Check if this transaction on an active account has a counterpart on a currently Hidden (exclude_from_totals: true) account,
             // or matches a currently Hidden account by name.
-            const matchedExcludedCounterpart = excludedTxs.find(
-              ex =>
-                (t.transfer_group_id && ex.transfer_group_id === t.transfer_group_id) ||
-                (Math.abs(Math.abs(Number(ex.amount) || 0) - Math.abs(numAmt)) < 0.01 &&
-                  Math.abs(new Date(ex.posted_at).getTime() - new Date(t.posted_at).getTime()) <= 2 * 86400000)
-            );
-            const hasActiveCounterpart = activeTxs.some(
-              other =>
-                other.id !== t.id &&
-                other.account_id !== t.account_id &&
-                ((t.transfer_group_id && other.transfer_group_id === t.transfer_group_id) ||
-                  ((Number(other.amount) > 0) !== (numAmt > 0) &&
-                    Math.abs(Math.abs(Number(other.amount) || 0) - Math.abs(numAmt)) < 0.01 &&
-                    Math.abs(new Date(other.posted_at).getTime() - new Date(t.posted_at).getTime()) <= 3 * 86400000))
-            );
+            const matchedExcludedCounterpart = findExcludedCounterpart(t, numAmt, txTs);
+            const hasActiveCounterpart =
+              isMonzoAccount && numAmt < 0 && t.is_transfer && t.transfer_status === 'auto_confirmed'
+                ? checkHasActiveCounterpart(t, numAmt, txTs)
+                : false;
             const matchesExcludedAccountByName =
               excludedAccountNames.some(n => fullDesc.includes(n)) ||
               (isJointAccountExcluded &&
                 (fullDesc.includes('joint') ||
-                  rawJsonStr.includes('joint') ||
+                  (isMonzoAccount && getRawLower().includes('joint')) ||
                   (isMonzoAccount && Math.abs(Math.abs(numAmt) - 5) < 0.01 && (hasKiriName || fullDesc.includes('gabriella')))));
 
             const isTransferToHiddenAccount =
@@ -1195,13 +1269,28 @@ export function useFinanceDataState() {
 
   const autoSyncRef = useRef(false);
   useEffect(() => {
-    if (!user || autoSyncRef.current) return;
+    if (!user || loading || !hasLoadedOnce.current || autoSyncRef.current) return;
+
+    // Throttle automatic startup bank sync to once every 5 minutes so page opens/refreshes
+    // don't hammer Monzo/Up/Wise APIs and fight the initial Home load. Manual Sync is always immediate.
+    const AUTO_SYNC_COOLDOWN_MS = 5 * 60 * 1000;
+    try {
+      const lastSync = Number(localStorage.getItem('gvb_last_auto_sync_at') || '0');
+      if (lastSync > 0 && Date.now() - lastSync < AUTO_SYNC_COOLDOWN_MS) {
+        autoSyncRef.current = true;
+        return;
+      }
+    } catch {}
+
     autoSyncRef.current = true;
-    (async () => {
+    const timer = window.setTimeout(async () => {
       try {
         const session = await supabase.auth.getSession();
         const token = session.data.session?.access_token;
         if (!token) return;
+        try {
+          localStorage.setItem('gvb_last_auto_sync_at', String(Date.now()));
+        } catch {}
         const headers = {
           'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json',
@@ -1221,9 +1310,11 @@ export function useFinanceDataState() {
       } catch (err) {
         console.warn('[auto-sync] Background bank sync skipped:', err);
       }
-    })();
+    }, 4000);
+
+    return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, fetchAll, prepareUpTransactionsForSync, snapshotUserRawMeta, restoreUserRawMeta]);
+  }, [user, loading, fetchAll, prepareUpTransactionsForSync, snapshotUserRawMeta, restoreUserRawMeta]);
 
   // -- Mutations --
   const addAccount = async (acc: { account_name: string; currency: string; provider?: string; balance?: number }) => {

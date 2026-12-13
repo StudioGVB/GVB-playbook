@@ -64,33 +64,47 @@ export default function Layout() {
   }, []);
   const activeTrip = useMemo(() => getActiveTripAtDateTime(new Date(), trips), [trips, nowMinute]);
 
-  const snapshot = useMemo(() => {
-    if (!assumptions) return null;
-    try {
-      return computePolicySnapshot(
-        assumptions, finance.accounts, finance.transactions,
-        finance.categories, finance.goals, finance.convertToBase,
-        fixedExpensesMonthly, totalBoostThisWeek, wtMap(), trips, fixedExpensesMonthlyAll,
-      );
-    } catch (err) {
-      console.error('[Layout] computePolicySnapshot failed:', err);
-      return null;
-    }
-  }, [assumptions, finance.accounts, finance.transactions, finance.categories, finance.goals, finance.convertToBase, fixedExpensesMonthly, fixedExpensesMonthlyAll, totalBoostThisWeek, wtMap, trips]);
-
   useEffect(() => {
-    if (!finance.transactions.length) return;
+    if (finance.loading || !assumptions || !finance.transactions.length) return;
     const baseCurrency = finance.settings?.base_currency || 'GBP';
-    checkAndTriggerDaily8pmNotification(finance.transactions, finance.categories, snapshot, baseCurrency);
-    checkAndTriggerDaily955pmNotification(finance.transactions, finance.categories, snapshot, baseCurrency);
 
-    const interval = setInterval(() => {
-      checkAndTriggerDaily8pmNotification(finance.transactions, finance.categories, snapshot, baseCurrency);
-      checkAndTriggerDaily955pmNotification(finance.transactions, finance.categories, snapshot, baseCurrency);
-    }, 60000);
+    const runChecks = () => {
+      // Both 8 PM and 9:55 PM notifications only trigger at or after 20:00 local time.
+      // Avoid computing a duplicate PolicySnapshot on every render during daytime hours.
+      if (new Date().getHours() < 20) return;
+      let snap = null;
+      try {
+        snap = computePolicySnapshot(
+          assumptions, finance.accounts, finance.transactions,
+          finance.categories, finance.goals, finance.convertToBase,
+          fixedExpensesMonthly, totalBoostThisWeek, wtMap(), trips, fixedExpensesMonthlyAll,
+        );
+      } catch (err) {
+        console.error('[Layout] computePolicySnapshot failed:', err);
+      }
+      checkAndTriggerDaily8pmNotification(finance.transactions, finance.categories, snap, baseCurrency);
+      checkAndTriggerDaily955pmNotification(finance.transactions, finance.categories, snap, baseCurrency);
+    };
+
+    runChecks();
+    const interval = setInterval(runChecks, 60000);
 
     return () => clearInterval(interval);
-  }, [finance.transactions, finance.categories, snapshot, finance.settings]);
+  }, [
+    finance.loading,
+    finance.transactions,
+    finance.categories,
+    finance.accounts,
+    finance.goals,
+    finance.convertToBase,
+    finance.settings,
+    assumptions,
+    fixedExpensesMonthly,
+    fixedExpensesMonthlyAll,
+    totalBoostThisWeek,
+    wtMap,
+    trips,
+  ]);
   const isFinanceRoute = location.pathname.startsWith('/finance');
   const isTravelRoute = location.pathname.startsWith('/travel');
   const isProjectRoute = location.pathname.startsWith('/projects');

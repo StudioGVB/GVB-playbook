@@ -1,11 +1,14 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { FinanceDashboard } from '@/components/finance/FinanceDashboard';
-import { TravelHome } from '@/components/finance/TravelHome';
 import { useFinanceTrips } from '@/hooks/useFinanceTrips';
 import { useFinanceData } from '@/hooks/useFinanceData';
 import { getActiveTripAtDateTime } from '@/lib/tripEngine';
 import { Button } from '@/components/ui/button';
 import { Plane } from 'lucide-react';
+
+const TravelHome = lazy(() =>
+  import('@/components/finance/TravelHome').then(m => ({ default: m.TravelHome }))
+);
 
 export default function Home() {
   const { trips, loading: tripsLoading } = useFinanceTrips();
@@ -25,14 +28,16 @@ export default function Home() {
   if (!tripsLoading && !financeLoading && activeTrip && !forceBudget) {
     const goal = activeTrip.goal_id ? goals.find(g => g.id === activeTrip.goal_id) || null : null;
     return (
-      <TravelHome
-        trip={activeTrip}
-        goal={goal}
-        transactions={transactions}
-        categories={categories}
-        currency={settings?.base_currency || 'GBP'}
-        onExitToBudget={() => setForceBudget(true)}
-      />
+      <Suspense fallback={<div className="max-w-5xl mx-auto h-64 rounded-3xl bg-slate-100 animate-pulse" />}>
+        <TravelHome
+          trip={activeTrip}
+          goal={goal}
+          transactions={transactions}
+          categories={categories}
+          currency={settings?.base_currency || 'GBP'}
+          onExitToBudget={() => setForceBudget(true)}
+        />
+      </Suspense>
     );
   }
 
