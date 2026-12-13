@@ -865,7 +865,7 @@ export default function FinanceSettingsPanel({ finance }: Props) {
                         className="bg-white px-1.5 py-0.5 rounded border text-[10px] font-mono text-pink-600 cursor-pointer hover:bg-pink-50"
                         title="Click to copy"
                       >
-                        https://gvb-playbook.vercel.app/finance/settings
+                        {typeof window !== 'undefined' ? `${window.location.origin}/finance/settings` : 'https://gvbplaybook.vercel.app/finance/settings'}
                       </code>{' '}
                       (click to copy).
                     </p>
