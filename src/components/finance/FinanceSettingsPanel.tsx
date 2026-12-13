@@ -557,10 +557,7 @@ export default function FinanceSettingsPanel({ finance }: Props) {
         );
       }
 
-      const redirectUri =
-        cid === defaultCid
-          ? 'https://gvb-playbook.vercel.app/finance/settings'
-          : `${window.location.origin}/finance/settings`;
+      const redirectUri = `${window.location.origin}/finance/settings`;
       const res = await fetch('https://internal-api.monzo.com/oauth2/authorize', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },

@@ -539,13 +539,15 @@ export default function FinanceAccounts({ finance }: Props) {
                         onClick={async () => {
                           const { data } = await supabase.auth.getSession();
                           const userId = data.session?.user.id || '';
-                          const clientId = atob('b2F1dGgyY2xpZW50XzAwMDBCQUlVTWhyQThqRGdVNllkbXI=');
-                          const redirectUri = encodeURIComponent('https://gvb-playbook.vercel.app/finance/settings');
+                          const defaultCid = atob('b2F1dGgyY2xpZW50XzAwMDBCQUlVTWhyQThqRGdVNllkbXI=');
+                          const defaultCsec = atob('bW56Y29uZi5KQTlhdHFqd1VEQ2dPYm5TUzJnVlJIVUZyUFNOUms2Q2RGQXliTTAxZE9mbnhsZXJ1S1hMUXNPN2pwTWIyMkN6YnJmWUJwVCs1dEQrN0NqV0pxdWdNQT09');
+                          const savedCid = localStorage.getItem('gvb_monzo_client_id')?.trim();
+                          const savedCsec = localStorage.getItem('gvb_monzo_client_secret')?.trim();
+                          const clientId = savedCid && savedCid.startsWith('oauth2client_') ? savedCid : defaultCid;
+                          const clientSecret = savedCsec && savedCsec.startsWith('mnzconf.') ? savedCsec : defaultCsec;
+                          const redirectUri = encodeURIComponent(`${window.location.origin}/finance/settings`);
                           localStorage.setItem('gvb_monzo_client_id', clientId);
-                          localStorage.setItem(
-                            'gvb_monzo_client_secret',
-                            atob('bW56Y29uZi5KQTlhdHFqd1VEQ2dPYm5TUzJnVlJIVUZyUFNOUms2Q2RGQXliTTAxZE9mbnhsZXJ1S1hMUXNPN2pwTWIyMkN6YnJmWUJwVCs1dEQrN0NqV0pxdWdNQT09')
-                          );
+                          localStorage.setItem('gvb_monzo_client_secret', clientSecret);
                           const authUrl = `https://auth.monzo.com/?client_id=${clientId}&redirect_uri=${redirectUri}&response_type=code&state=${userId}`;
                           window.location.href = authUrl;
                         }}

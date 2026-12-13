@@ -2052,10 +2052,7 @@ export function useFinanceDataState() {
             : defaultCsec;
         localStorage.setItem('gvb_monzo_client_id', cid);
         localStorage.setItem('gvb_monzo_client_secret', csec);
-        const redirectUri =
-          cid === defaultCid
-            ? 'https://gvb-playbook.vercel.app/finance/settings'
-            : `${window.location.origin}/finance/settings`;
+        const redirectUri = `${window.location.origin}/finance/settings`;
 
         const tokenRes = await fetch('https://api.monzo.com/oauth2/token', {
           method: 'POST',
