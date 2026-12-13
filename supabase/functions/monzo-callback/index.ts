@@ -117,7 +117,7 @@ serve(async (req) => {
     }
 
     // Redirect user back to GVB Playbook Accounts page
-    const appBaseUrl = Deno.env.get('APP_URL') || 'http://localhost:8081';
+    const appBaseUrl = Deno.env.get('APP_URL') || 'https://gvbplaybook.vercel.app';
     return new Response(null, {
       status: 302,
       headers: {
